@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Data and run outputs
+data/
+outputs/
+
+# Model checkpoints and large artifacts
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.blend1

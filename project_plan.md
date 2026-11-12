@@ -1,0 +1,229 @@
+# Real2Proc: Real-to-Procedural Indoor Scene Recovery
+
+**Goal.** Turn an RGB video of an indoor scene into an editable 3D scene composed of
+separable, articulated procedural assets, by recovering the Infinigen generator type,
+generator parameters, and 6-DoF placement of every object in the scene.
+
+**Why this matters.** Feed-forward reconstruction gives you one fused mesh with no
+semantics, no part structure, and no joints. Procedural recovery gives you a scene
+*program*: every object is a separate asset with interpretable parameters, clean
+topology, PBR materials, and (for cabinets, drawers, doors, appliances) a kinematic
+tree exportable to URDF / USD / MJCF. That makes the output directly usable for
+simulation, robotics, and editing rather than only for viewing.
+
+---
+
+## 1. System overview
+
+```
+RGB video
+   │
+   ▼
+[A] Geometry (frozen)            VGGT / VGGT-Ω
+   cameras, depth, point maps, metric scale, gravity
+   │
+   ▼
+[B] Instances (frozen)           open-vocab detector + SAM 2 tracking
+   per-instance: label votes, multi-view crops, 3D point cloud
+   │
+   ▼
+[C] Inverse procedural (ours)    one object-level model
+   generator ID + generator parameters
+   │
+   ▼
+[D] Placement (geometric)        floor plane, OBB, ICP refinement
+   6-DoF pose + scale per object; room layout from planes
+   │
+   ▼
+[E] Assembly                     Infinigen scene build + export
+   .blend / USD / URDF with articulation
+```
+
+Design principle: **frozen foundation models for well-posed subproblems (A, B),
+one trained model for the actual research problem (C), and geometry — not
+learning — for placement (D).**
+
+---
+
+## 2. Module details
+
+### A. Geometry — VGGT / VGGT-Ω (frozen)
+
+- Input: sampled video frames (target 30–60 keyframes; subsample by camera motion).
+- Output: intrinsics, extrinsics, per-frame depth, world point maps, confidence.
+- Prefer **VGGT-Ω** over the original VGGT: its register tokens provide metric scale
+  and gravity-direction estimates, which are needed to size furniture correctly and
+  find the floor. Fall back to VGGT + a scale prior (known object sizes) if needed.
+- Deliverable: `geometry.npz` per scene with cameras, depth, points, confidence,
+  gravity vector, metric scale factor.
+
+### B. Instances — detection + tracking (frozen)
+
+- Open-vocabulary detector on keyframes (Grounding DINO / OWLv2 / SAM 3 concept
+  prompts) with a vocabulary derived from the Infinigen Indoors generator list.
+- Propagate masks across the video with **SAM 2** so each object gets one persistent
+  instance ID — do *not* label per frame independently.
+- Per-instance aggregation:
+  - category = majority vote over frames (weighted by mask area / detector score)
+  - multi-view crops = top-K frames by visibility and viewing-angle diversity
+  - object point cloud = union of masked back-projected depth, confidence-filtered
+- Deliverable: `instances.json` + per-instance crops and `.ply` point cloud.
+
+### C. Inverse procedural model (ours — the core research contribution)
+
+**Formulation.** One network per scene-object, shared across all generators:
+
+- Input: K multi-view crops (DINOv2/v3 features) + object point cloud (PointNet-style
+  encoder or rendered depth views) + detected category as a prior.
+- Output heads:
+  1. Generator ID (classification over Infinigen Indoors generators; the detector
+     label is a strong prior but can be overridden).
+  2. Generator parameters, with the output space conditioned on the predicted
+     generator.
+
+**Do not use plain regression for parameters.** Infinigen parameter spaces are
+heterogeneous (continuous, discrete, boolean, seeds) and highly non-smooth; L2
+regression averages over multimodal solutions and produces implausible objects.
+Planned approaches, in order of effort:
+
+| Stage | Approach | Notes |
+|---|---|---|
+| C1 | **Retrieval baseline** | Sample 10k–100k assets per generator, render, embed with DINO, nearest-neighbour on the real crops, then refine continuous dimensions from the point cloud. Fast, robust; sets the bar. |
+| C2 | **Generative inverse model** | Diffusion over parameter vectors conditioned on image + geometry features, following DI-PCG (CVPR 2025) but extended to multi-view + point-cloud conditioning. Handles multimodality natively. |
+| C3 | **Analysis-by-synthesis refinement** | Gradient-free search (CMA-ES, few iterations) comparing rendered silhouettes / depth to observed masks / VGGT depth. Infinigen is slow, so budget ≤ 20 evaluations per object. |
+
+**Training data.** Infinigen itself is the label generator. For each supported
+generator: sample parameters → build asset → render multi-view RGB + depth + masks
+under randomized lighting, materials, camera jitter, and clutter/occlusion. Store
+parameters as ground truth. Domain randomization and frozen foundation-model
+features are the main sim-to-real mitigations.
+
+**Articulated generators first.** Target Infinigen-Sim / Infinigen-Articulated
+categories (cabinets, drawers, doors, fridges, ovens, etc.) as the initial scope —
+this is where Real2Proc differs from every mesh-reconstruction baseline, and the
+kinematic tree comes for free with the recovered parameters.
+
+### D. Placement (geometric, no learning)
+
+1. Fit floor plane from VGGT points (use gravity estimate to constrain the normal).
+2. Fit wall planes → room polygon → feed Infinigen's room/layout generator.
+3. Per instance: upright oriented bounding box on the object point cloud →
+   initial position, yaw, extent.
+4. Generate the asset from predicted parameters, then **ICP** the generated mesh
+   against the object point cloud to refine yaw and residual scale.
+5. Resolve interpenetration and floor contact with Infinigen's placement
+   constraints.
+
+### E. Assembly and export
+
+- Instantiate all assets with recovered parameters and poses in one Infinigen scene.
+- Export `.blend`, USD, and per-object URDF/MJCF (articulated objects).
+- Keep a `scene.json` "program" listing every object's generator, parameters, and
+  pose so the scene is re-generable and editable.
+
+---
+
+## 3. Evaluation
+
+### Synthetic benchmark (build this first)
+
+Generate Infinigen Indoors scenes → render camera trajectories as video → run the
+full pipeline → compare against ground truth. Gives clean, stage-wise metrics:
+
+| Stage | Metric |
+|---|---|
+| A | camera pose error (ATE/RPE), depth abs-rel, scale error |
+| B | instance detection mAP, tracking ID switches, category accuracy |
+| C | generator-ID accuracy; parameter error (continuous: normalized MAE; discrete: accuracy); **geometric fidelity** of regenerated asset vs. GT asset (Chamfer, IoU); articulation: joint type/axis/limit accuracy |
+| D | object pose error (translation, yaw), scale error, room layout IoU |
+| End-to-end | scene-level Chamfer, object count precision/recall, "re-render and compare" PSNR/LPIPS against input frames |
+
+### Real-video evaluation
+
+- Datasets: ScanNet++ / ARKitScenes style indoor videos; a small self-captured set
+  with phone video of rooms containing articulated furniture.
+- Metrics: scene-level Chamfer against scan geometry, object-count P/R, human
+  preference studies on editability and plausibility, and articulation
+  correctness on objects we can physically open.
+
+### Baselines
+
+- Per-object image-to-3D (TRELLIS / InstantMesh style) + same placement → no
+  articulation, non-editable.
+- Retrieval-only (C1) vs. generative (C2) vs. refined (C3) ablation.
+- URDFormer / Articulate-Anything on the articulated subset.
+
+---
+
+## 4. Milestones
+
+| Phase | Weeks | Deliverable |
+|---|---|---|
+| **0. Setup** | 1–2 | Infinigen Indoors + Infinigen-Sim running; VGGT-Ω and SAM 2 inference scripts; generator inventory with parameter schemas. |
+| **1. Synthetic benchmark** | 2–4 | Rendering pipeline for scenes → videos with GT; evaluation harness with the metrics above. |
+| **2. Frozen front end (A+B)** | 4–6 | Instance aggregation producing crops + point clouds; stage A/B metrics on synthetic data. |
+| **3. Retrieval baseline (C1) + placement (D)** | 6–9 | First end-to-end result on synthetic scenes; first scene exported with articulated assets. |
+| **4. Generative inverse model (C2)** | 9–15 | Diffusion parameter model trained on synthetic data; ablation vs. C1. |
+| **5. Refinement (C3) + real video** | 15–19 | Analysis-by-synthesis loop; sim-to-real evaluation; domain randomization tuning. |
+| **6. Write-up** | 19–22 | Paper draft, demo video, code release. |
+
+---
+
+## 5. Risks and mitigations
+
+| Risk | Mitigation |
+|---|---|
+| Scale ambiguity in geometry | Use VGGT-Ω metric-scale head; fall back to known-size priors (doors ~2 m, counters ~0.9 m). |
+| Infinigen generators don't cover the object | Predict "no generator" and fall back to a generic box/retrieved mesh; report coverage explicitly. |
+| Parameter non-smoothness / multimodality | Retrieval or diffusion instead of regression; evaluate on geometric fidelity, not raw parameter error. |
+| Sim-to-real appearance gap | Frozen DINO features, heavy domain randomization, geometry conditioning (point clouds transfer better than RGB). |
+| Infinigen generation speed limits refinement | Cache rendered libraries for retrieval; cap C3 evaluations; parallelize across objects. |
+| Occlusion / partial views | Multi-view aggregation; train with synthetic occluders; point-cloud completion priors. |
+
+---
+
+## 6. Repository layout
+
+```
+src/real2proc/
+  io/            # schemas + loaders for geometry.npz, instances.json, scene.json (no heavy deps)
+  procgen/       # Infinigen generator registry, param schemas, build_asset()
+  geometry/      # VGGT-Ω wrappers, keyframe selection, scale/gravity
+  instances/     # detection, SAM 2 tracking, aggregation
+  inverse/
+    data/        # dataset loaders for rendered training data
+    retrieval/   # C1
+    diffusion/   # C2
+    refine/      # C3 (analysis-by-synthesis via procgen)
+  placement/     # plane fitting, OBB, ICP, layout
+  assembly/      # scene build, .blend/USD/URDF/MJCF export
+  synth/
+    scenes/      # benchmark scenes → videos + GT
+    objects/     # per-generator multi-view training renders
+  eval/          # metrics and harness
+  pipeline.py    # end-to-end runner (stage A→E, cached per-stage outputs)
+configs/
+scripts/
+tests/
+envs/            # real2proc.yml (Python 3.11)
+third_party/     # infinigen, vggt, sam2 (git submodules)
+data/  outputs/  # gitignored
+pyproject.toml
+```
+
+**One environment.** Everything runs in a single `real2proc` conda env on Python 3.11,
+which Infinigen pins (`python==3.11.*`, `bpy==4.2.0`). Where Infinigen's dependency
+pins conflict with the ML stack, resolve the conflict in that env and record the pin in
+`pyproject.toml`. Stages still communicate through the on-disk formats in
+`real2proc.io`, so each stage can be run and cached independently.
+
+---
+
+## 7. Key references
+
+- VGGT (CVPR 2025) and VGGT-Ω (CVPR 2026) — feed-forward geometry, metric scale, gravity.
+- SAM 2 / SAM 3, Grounding DINO, OWLv2 — open-vocabulary detection and video mask tracking.
+- Infinigen Indoors (CVPR 2024), Infinigen-Sim / Infinigen-Articulated (2025) — generators and articulation export.
+- DI-PCG (CVPR 2025) — diffusion-based inverse procedural generation on Infinigen generators.
+- URDFormer, Articulate-Anything — real-to-sim articulated object recovery baselines.
+- "Reconstructing Animals and the Wild" — documented limitations of inverting Infinigen parameters.

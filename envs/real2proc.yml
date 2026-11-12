@@ -1,0 +1,13 @@
+# Single conda environment for all of Real2Proc (Infinigen/bpy and the learned components).
+# Python is pinned by Infinigen (python==3.11.*, bpy==4.2.0). See README.md for the full steps:
+#
+#   conda env create -f envs/real2proc.yml
+#   conda activate real2proc
+#   (cd third_party/infinigen && INFINIGEN_MINIMAL_INSTALL=True pip install -e ".[sim]")
+#   pip install -e ".[dev]"
+name: real2proc
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pip

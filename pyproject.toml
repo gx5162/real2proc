@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "real2proc"
+version = "0.0.1"
+description = "Real2Proc: real-to-procedural indoor scene recovery"
+requires-python = ">=3.11,<3.12"
+# Heavy, environment-specific dependencies live in envs/*.yml.
+# Only lightweight deps shared by both environments go here.
+dependencies = [
+    "numpy",
+    "pyyaml",
+    # Infinigen's URDF exporter breaks on trimesh>=4 (read-only mass_properties);
+    # 3.22.5 is the version in Infinigen's uv.lock.
+    "trimesh==3.22.5",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
