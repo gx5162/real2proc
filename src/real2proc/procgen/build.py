@@ -15,11 +15,10 @@ from __future__ import annotations
 
 import numpy as np
 
-from real2proc.procgen.adapters.base import Adapter
-from real2proc.procgen.adapters.cabinet import CabinetAdapter
-from real2proc.procgen.adapters.drawer import DrawerAdapter
+from real2proc.procgen.adapter import Adapter
+from real2proc.procgen.schema import available
 
-ADAPTERS: dict[str, Adapter] = {a.schema.name: a for a in (CabinetAdapter(), DrawerAdapter())}
+ADAPTERS: dict[str, Adapter] = {n: Adapter(n) for n in available()}
 
 
 def get_adapter(name: str) -> Adapter:
@@ -30,7 +29,10 @@ def get_adapter(name: str) -> Adapter:
 
 
 def sample_params(name: str, seed: int) -> dict:
-    """Sample schema params from Infinigen's prior (reimplemented, numpy Generator)."""
+    """Sample schema params from Infinigen's prior.
+
+    Records a native Infinigen build (needs bpy; costs one build, 0.2-3 s).
+    """
     adapter = get_adapter(name)
     params = adapter.sample(np.random.default_rng(seed))
     adapter.schema.validate(params)

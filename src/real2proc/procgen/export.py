@@ -24,34 +24,13 @@ from __future__ import annotations
 import json
 import shutil
 import tempfile
-from contextlib import contextmanager
 from pathlib import Path
 
+from real2proc.procgen.bpy_cleanup import cleanup_new_datablocks
 from real2proc.procgen.build import build_asset, get_adapter
 
 FORMATS = ("urdf", "mjcf", "usd")
 _EXTENSIONS = {"urdf": ".urdf", "mjcf": ".xml", "usd": ".usdc"}
-
-
-@contextmanager
-def _cleanup_new_datablocks():
-    """Remove the objects, and then orphaned meshes / images, created inside the block.
-
-    The exporters split the asset into per-part objects and bake textures, and leave
-    all of it behind (some objects already unlinked from the scene).
-    """
-    import bpy
-
-    objects, meshes, images = set(bpy.data.objects), set(bpy.data.meshes), set(bpy.data.images)
-    try:
-        yield
-    finally:
-        for o in [o for o in bpy.data.objects if o not in objects]:
-            bpy.data.objects.remove(o, do_unlink=True)
-        for m in [m for m in bpy.data.meshes if m not in meshes and m.users == 0]:
-            bpy.data.meshes.remove(m)
-        for i in [i for i in bpy.data.images if i not in images and i.users == 0]:
-            bpy.data.images.remove(i)
 
 
 def compile_and_export(
@@ -117,7 +96,7 @@ def export_asset(
     if fmt not in FORMATS:
         raise ValueError(f"fmt must be one of {FORMATS}, got {fmt!r}")
     out_dir = Path(out_dir)
-    with FixedSeed(seed), _cleanup_new_datablocks():
+    with FixedSeed(seed), cleanup_new_datablocks():
         obj = build_asset(name, params, seed=seed)
         path = compile_and_export(
             obj, name, params, fmt, out_dir, seed, visual_only=visual_only, image_res=image_res

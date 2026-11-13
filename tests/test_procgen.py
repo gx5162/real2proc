@@ -4,10 +4,14 @@ import numpy as np
 import pytest
 
 from real2proc.procgen.build import ADAPTERS, build_asset, mesh_fingerprint, sample_params
-from real2proc.procgen.schema import Categorical, ContinuousList, Integer
-from real2proc.procgen.schemas import SCHEMAS
+from real2proc.procgen.schema import SCHEMAS, Categorical
 
 GENERATORS = sorted(ADAPTERS)
+# Sampling runs a native build, so few seeds per generator. Schemas were generated from
+# seeds 0..99; tests use other seeds, so a branch schema generation never saw shows up
+# as an UnknownDrawError.
+N_SAMPLE = 2
+NATIVE_SEEDS = range(5001, 5006)
 
 
 def _delete(obj):
@@ -33,44 +37,48 @@ def test_schema_well_formed(name):
     for p in s.params:
         if p.active_if:
             assert p.active_if[0] in names, p.name
-        if isinstance(p, ContinuousList):
-            assert isinstance(s[p.length_param], Integer)
         if hasattr(p, "low"):
-            assert p.low < p.high, p.name
+            assert p.low < p.high or (p.fixed and p.low == p.high), p.name
         if isinstance(p, Categorical):
-            assert len(p.choices) == len(p.weights) and min(p.weights) > 0
+            assert len(p.choices) == len(p.weights) and min(p.weights) >= 0 < sum(p.weights)
+            assert not p.labels or len(p.labels) == len(p.choices)
 
 
-def test_drawer_material_weights_match_infinigen():
-    from real2proc.procgen.adapters.base import registry_weights
+@pytest.mark.parametrize(
+    "param, registry", [("body_material", "shelf_board"), ("handle_material", "hard_materials")]
+)
+def test_material_weights_match_infinigen(param, registry):
+    """Class-registry choices record Infinigen's registry weights."""
+    from infinigen.assets.composition import material_assignments
 
-    s = SCHEMAS["drawer"]
-    for param, registry in [
-        ("body_material", "shelf_board"),
-        ("handle_material", "hard_materials"),
-    ]:
-        ours = dict(zip(s[param].choices, s[param].probs))
-        ref = registry_weights(registry)
-        total = sum(ref.values())
-        assert set(ours) == set(ref)
-        for k, w in ref.items():
-            assert ours[k] == pytest.approx(w / total), k
+    p = SCHEMAS["drawer"][param]
+    ref = {cls.__name__: float(w) for cls, w in getattr(material_assignments, registry)}
+    total = sum(ref.values())
+    assert dict(zip(p.choices, p.probs)) == pytest.approx({k: w / total for k, w in ref.items()})
+
+
+@pytest.mark.parametrize("name", GENERATORS)
+def test_sampling_is_deterministic(name):
+    assert sample_params(name, 7) == sample_params(name, 7)
 
 
 @pytest.mark.parametrize("name", GENERATORS)
 def test_sampled_params_validate(name):
-    for seed in range(50):
-        SCHEMAS[name].validate(sample_params(name, seed))
+    for seed in range(N_SAMPLE):
+        SCHEMAS[name].validate(sample_params(name, 10_000 + seed))
 
 
 def test_validate_rejects_bad_params():
-    p = sample_params("cabinet", 0)
+    s, p = SCHEMAS["drawer"], sample_params("drawer", 0)
     with pytest.raises(ValueError, match="outside"):
-        SCHEMAS["cabinet"].validate({**p, "shelf_depth": 2.0})
+        s.validate({**p, "size[1]": 2.0})
     with pytest.raises(ValueError, match="missing"):
-        SCHEMAS["cabinet"].validate({k: v for k, v in p.items() if k != "cell_width"})
-    with pytest.raises(ValueError, match="length"):
-        SCHEMAS["cabinet"].validate({**p, "cell_heights": p["cell_heights"][:-1]})
+        s.validate({k: v for k, v in p.items() if k != "thickness"})
+    with pytest.raises(ValueError, match="not an integer"):
+        s.validate({**p, "num_rows": 1.5})
+    with pytest.raises(ValueError, match="unknown"):
+        s.validate({**p, "no_such_param": 0})
+    s.validate({k: v for k, v in p.items() if not s[k].fixed})  # fixed params may be absent
 
 
 # ---------------------------------------------------------------- build checks
@@ -79,21 +87,20 @@ def test_validate_rejects_bad_params():
 @pytest.mark.parametrize("name", GENERATORS)
 def test_build_is_seed_independent(name):
     """Same params under different seeds -> identical geometry."""
-    for k in range(3):
-        params = sample_params(name, 100 + k)
-        fps = []
-        for seed in (1, 2):
-            obj = build_asset(name, params, seed=seed)
-            fps.append(mesh_fingerprint(obj))
-            _delete(obj)
-        _assert_same_geometry(*fps)
+    params = sample_params(name, 100)
+    fps = []
+    for seed in (1, 2):
+        obj = build_asset(name, params, seed=seed)
+        fps.append(mesh_fingerprint(obj))
+        _delete(obj)
+    _assert_same_geometry(*fps)
 
 
 @pytest.mark.parametrize("name", GENERATORS)
 def test_build_matches_native(name):
     """Infinigen's own sample, read back into schema params and rebuilt, matches."""
     adapter = ADAPTERS[name]
-    for seed in range(1001, 1021):
+    for seed in NATIVE_SEEDS:
         native_obj, params = adapter.native_build(seed)
         native_fp = mesh_fingerprint(native_obj)
         _delete(native_obj)
@@ -106,10 +113,10 @@ def test_build_matches_native(name):
 def test_params_change_geometry():
     """Sanity: the builder is actually driven by params."""
     p = sample_params("drawer", 0)
-    a = build_asset("drawer", {**p, "width": 0.8})
+    a = build_asset("drawer", {**p, "size[1]": 0.8})
     fa = mesh_fingerprint(a)
     _delete(a)
-    b = build_asset("drawer", {**p, "width": 1.4})
+    b = build_asset("drawer", {**p, "size[1]": 1.4})
     fb = mesh_fingerprint(b)
     _delete(b)
     assert fb["bbox_max"][1] - fb["bbox_min"][1] == pytest.approx(1.4, abs=1e-4)

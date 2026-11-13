@@ -8,11 +8,14 @@ import pytest
 
 from real2proc.io.mujoco_load import joints, load_model
 from real2proc.io.urdf_inertia import read_inertials
-from real2proc.procgen.adapters.cabinet import n_doors
 from real2proc.procgen.build import ADAPTERS, sample_params
 from real2proc.procgen.export import export_asset
+from real2proc.procgen.schema import SCHEMAS
 
-GENERATORS = sorted(ADAPTERS)
+# full (collision) exports + simulation for two generators (hinge and slider joints);
+# every generator gets the kinematic comparison against Infinigen's own export
+GENERATORS = ["cabinet", "drawer"]
+ALL_GENERATORS = sorted(ADAPTERS)
 PARAM_SEEDS = (3, 7)
 
 
@@ -31,10 +34,19 @@ def exports(tmp_path_factory):
     return out
 
 
+def _cabinet_doors(params):
+    """Infinigen (shelves/cabinet.py): one door if the carcass is narrower than 0.55 m."""
+    choice = SCHEMAS["cabinet"]["shelf_params/shelf_cell_width[0]"]
+    base = float(choice.labels[choice.choices.index(params["shelf_params/shelf_cell_width[0]"])])
+    cell = base * np.clip(params["shelf_params/shelf_cell_width[0]_2"], 0.75, 1.25)
+    side = np.clip(params["shelf/side_board_thickness"], 0.015, 0.025)
+    return 1 if cell + 2 * side < 0.55 else 2
+
+
 def _expected_joints(name, params):
     if name == "cabinet":
-        return "hinge", n_doors(params)
-    return "slide", params["n_rows"] * params["n_columns"]
+        return "hinge", _cabinet_doors(params)
+    return "slide", params["num_rows"] * params["num_columns"]
 
 
 @pytest.mark.parametrize("fmt", ["urdf", "mjcf"])
@@ -50,12 +62,17 @@ def test_joint_structure_matches_params(exports, name, fmt):
             if name == "cabinet":
                 np.testing.assert_allclose(np.abs(j["axis"]), [0, 0, 1], atol=1e-6)
                 np.testing.assert_allclose(j["range"], [0.0, 2.3], atol=1e-5)
-                assert j["damping"] == pytest.approx(params["hinge_damping"])
+
             else:
                 np.testing.assert_allclose(j["axis"], [1, 0, 0], atol=1e-6)
                 lo, hi = j["range"]
-                assert lo == 0.0 and 0.05 < hi < params["depth"]
-                assert j["damping"] == pytest.approx(params["slider_damping"])
+                assert lo == 0.0 and 0.05 < hi < params["size[0]"]
+                assert j["damping"] == pytest.approx(params["joint/drawer_slider.damping"])
+        if name == "cabinet":
+            # right door: "cabinet_hinge", left door (2-door cabinets): "cabinet_hinge_multiple"
+            labels = ["cabinet_hinge", "cabinet_hinge_multiple"][:count]
+            expected = sorted(params[f"joint/{k}.damping"] for k in labels)
+            np.testing.assert_allclose(sorted(j["damping"] for j in js), expected, rtol=1e-6)
         if name == "cabinet" and count == 2:  # doors hinge on opposite sides
             assert js[0]["axis"][2] * js[1]["axis"][2] < 0
 
@@ -111,14 +128,14 @@ def test_joints_open_in_simulation(exports, name):
             assert q < hi + 0.05 * (hi - lo), (name, s, j["name"], q, j["range"])
 
 
-@pytest.mark.parametrize("name", GENERATORS)
+@pytest.mark.parametrize("name", ALL_GENERATORS)
 def test_matches_native_spawn_simready(tmp_path, name):
     """Our export of Infinigen's own sample has the same kinematic tree as
     Infinigen's spawn_simready export (dynamics/materials aside)."""
     from infinigen.core.sim.sim_factory import spawn_simready
 
     adapter = ADAPTERS[name]
-    for seed in (1001, 1002, 1003):
+    for seed in (5001,):
         native_path, _ = spawn_simready(
             name, exporter="mjcf", export_dir=tmp_path / "native", seed=seed, visual_only=True
         )
