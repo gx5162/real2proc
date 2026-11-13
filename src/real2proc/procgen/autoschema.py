@@ -246,17 +246,6 @@ def site_names(files: dict[str, str], sites) -> dict[str, str]:
     return out
 
 
-def _is_joint_site(site: str, files: dict[str, str]) -> bool:
-    return _parse_site(site, files)[0][0][1] == "sample_joint_parameters"
-
-
-def _source_line(files: dict[str, str], site: str) -> str:
-    frames, _ = _parse_site(site, files)
-    filename, _, line, _ = frames[-1]
-    text = Path(filename).read_text().splitlines()[line - 1].strip()
-    return f"{Path(filename).name}:{line}  {text}"
-
-
 # ------------------------------------------------------------------ schema
 
 
@@ -270,12 +259,8 @@ class AutoSchema:
         return {s: n for n, s in self.sites.items()}
 
 
-def _fmt(x) -> str:
-    return f"{x:.6g}"
-
-
 def make_schema(name: str, runs: list[list[Draw]]) -> AutoSchema:
-    cls, module = generator_module(name)
+    _, module = generator_module(name)
     by_site: dict[str, list[Draw]] = defaultdict(list)
     for draws in runs:
         for d in draws:
@@ -287,50 +272,24 @@ def make_schema(name: str, runs: list[list[Draw]]) -> AutoSchema:
     for site, draws in sorted(by_site.items(), key=lambda kv: names[kv[0]]):
         d0 = draws[0]
         freq = len(draws) / n_runs
-        common = {
-            "name": names[site],
-            "tier": "nuisance" if _is_joint_site(site, files) else "coarse",
-            "doc": _source_line(files, site),
-            "conditional": freq < 1.0,
-        }
-        if freq < 1.0:
-            common["doc"] += f"  [reached in {freq:.0%} of builds]"
+        common = {"name": names[site], "conditional": freq < 1.0}
         if d0.kind == CONTINUOUS:
             lows = [min(d.low, d.high) for d in draws if d.low is not None]
             highs = [max(d.low, d.high) for d in draws if d.high is not None]
             values = [
                 v for d in draws for v in (d.value if isinstance(d.value, list) else [d.value])
             ]
-            if lows:
+            if lows:  # union of the bounds at each call (normal: loc +- 5 sigma)
                 low, high = min(lows), max(highs)
-                same = len({(a, b) for a, b in zip(lows, highs)}) == 1
-                if not same:
-                    prior = f"{d0.fn}(dynamic)"
-                elif d0.fn == "normal":  # bounds are loc +- 5 scale
-                    loc, scale = (low + high) / 2, (high - low) / 10
-                    prior = f"normal({_fmt(loc)}, {_fmt(scale)}), bounded at +-5 sigma"
-                else:
-                    prior = f"{d0.fn}({_fmt(low)}, {_fmt(high)})"
-            else:  # normal: unbounded; use the observed envelope
+            else:  # unbounded: use the observed envelope
                 low, high = min(values), max(values)
-                prior = f"{d0.fn}(observed)"
             fixed = low == high
             if isinstance(d0.value, list):
                 sizes = {len(d.value) for d in draws}
-                params.append(
-                    Vector(
-                        **common,
-                        fixed=fixed,
-                        size=sizes.pop() if len(sizes) == 1 else None,
-                        low=low,
-                        high=high,
-                        prior=prior,
-                    )
-                )
+                size = sizes.pop() if len(sizes) == 1 else None
+                params.append(Vector(**common, fixed=fixed, size=size, low=low, high=high))
             else:
-                params.append(
-                    Continuous(**common, fixed=fixed, low=low, high=high, prior=prior, unit="")
-                )
+                params.append(Continuous(**common, fixed=fixed, low=low, high=high))
         elif d0.kind == INTEGER and isinstance(d0.value, list):
             sizes = {len(d.value) for d in draws}
             low, high = min(d.low for d in draws), max(d.high for d in draws)
@@ -341,26 +300,14 @@ def make_schema(name: str, runs: list[list[Draw]]) -> AutoSchema:
                     size=sizes.pop() if len(sizes) == 1 else None,
                     low=low,
                     high=high,
-                    prior=f"{d0.fn}({low}, {high + 1}, size)",
                     integer=True,
                 )
             )
         elif d0.kind == INTEGER:
             low = min(d.low for d in draws)
             high = max(d.high for d in draws)
-            same = len({(d.low, d.high) for d in draws}) == 1
-            if d0.fn == "binomial":
-                prior = f"binomial(n={high})"
-            elif d0.fn.startswith("random_general"):
-                prior = f"{d0.fn}({low}..{high})"
-            else:
-                prior = f"randint({low}, {high + 1})" if same else "randint(dynamic)"
-            params.append(
-                Integer(**common, fixed=low == high, low=int(low), high=int(high), prior=prior)
-            )
+            params.append(Integer(**common, fixed=low == high, low=int(low), high=int(high)))
         elif d0.kind in (CHOICE, CLASS):
-            options = d0.options
-            varying = any(d.options != options for d in draws)
             if d0.kind == CLASS:
                 # the registry itself can depend on earlier draws (pepper_grinder picks
                 # one of two); use the union, weighted by how often each was offered
@@ -371,8 +318,6 @@ def make_schema(name: str, runs: list[list[Draw]]) -> AutoSchema:
                         totals[o] += w / norm / len(draws)
                 choices, labels = tuple(totals), ()
                 weights = [totals[c] for c in choices]
-                if varying:
-                    common["doc"] += "  [registry depends on earlier draws]"
             else:
                 # value = index into the options at the call; options may depend on
                 # earlier draws (e.g. choice([0.0, -side])), indices stay meaningful
@@ -384,8 +329,6 @@ def make_schema(name: str, runs: list[list[Draw]]) -> AutoSchema:
                     "|".join(sorted({str(d.options[i]) for d in draws if i < len(d.options)}))
                     for i in range(n)
                 )
-                if varying:
-                    common["doc"] += "  [options depend on earlier draws]"
             nonzero = [i for i, w in enumerate(weights) if w > 0]
             params.append(
                 Categorical(
@@ -405,8 +348,6 @@ def make_schema(name: str, runs: list[list[Draw]]) -> AutoSchema:
                         fixed=min(values) == max(values),
                         low=min(values),
                         high=max(values),
-                        prior=f"{d0.fn}(observed)",
-                        unit="",
                     )
                 )
             else:
@@ -421,19 +362,7 @@ def make_schema(name: str, runs: list[list[Draw]]) -> AutoSchema:
                 )
         else:  # pragma: no cover
             raise ValueError(d0.kind)
-    schema = GeneratorSchema(
-        name=name,
-        infinigen_class=f"{cls.__module__}.{cls.__name__}",
-        params=tuple(params),
-        derived=("Everything computed from draws inside the generator.",),
-        seed_controlled=("Material shader parameters (draws made outside the generator file).",),
-        notes=(
-            (
-                f"Auto-generated by real2proc.procgen.autoschema from {n_runs} native builds; "
-                "tiers are provisional (joint dynamics -> nuisance, everything else -> coarse)."
-            ),
-        ),
-    )
+    schema = GeneratorSchema(name=name, params=tuple(params))
     return AutoSchema(schema, {names[s]: s for s in by_site})
 
 

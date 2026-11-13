@@ -30,7 +30,7 @@ def main():
         ps = auto.schema.params
         cond = [p for p in ps if p.conditional]
         fixed = [p for p in ps if p.fixed]
-        joint = [p for p in ps if p.tier == "nuisance" and not p.fixed]
+        joint = [p for p in ps if p.name.startswith("joint/") and not p.fixed]
         print(
             f"{name:15s} {len(ps):3d} params ({len(ps) - len(joint) - len(fixed)} free geometry/"
             f"material, {len(joint)} joint, {len(fixed)} fixed, {len(cond)} conditional) "

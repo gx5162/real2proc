@@ -23,7 +23,7 @@ RGB video
    cameras, depth, point maps, metric scale, gravity
    │
    ▼
-[B] Instances (frozen)           open-vocab detector + SAM 2 tracking
+[B] Instances (frozen)           SAM 3 (detect + segment + track, one model)
    per-instance: label votes, multi-view crops, 3D point cloud
    │
    ▼
@@ -59,10 +59,16 @@ learning — for placement (D).**
 
 ### B. Instances — detection + tracking (frozen)
 
-- Open-vocabulary detector on keyframes (Grounding DINO / OWLv2 / SAM 3 concept
-  prompts) with a vocabulary derived from the Infinigen Indoors generator list.
-- Propagate masks across the video with **SAM 2** so each object gets one persistent
-  instance ID — do *not* label per frame independently.
+- **One model, SAM 3**, for detection, instance segmentation and tracking. Its text
+  ("concept") prompts find every instance of a noun phrase and return masks, boxes and
+  scores; its video mode tracks them so each object gets one persistent instance ID —
+  do *not* label per frame independently. No separate detector (Grounding DINO /
+  OWLv2) and no separate SAM 2 tracker.
+- Prompt vocabulary = one noun phrase per Infinigen generator ("cabinet", "chest of
+  drawers", "dishwasher", ...); the prompt that produced a track is its category vote.
+- Run through Hugging Face `transformers` (`Sam3VideoModel`, `facebook/sam3`, gated
+  checkpoint): the official `facebookresearch/sam3` package requires Python >= 3.12,
+  which conflicts with Infinigen's 3.11 pin; verify `transformers` on 3.11 at install.
 - Per-instance aggregation:
   - category = majority vote over frames (weighted by mask area / detector score)
   - multi-view crops = top-K frames by visibility and viewing-angle diversity
@@ -84,13 +90,12 @@ learning — for placement (D).**
 **Do not use plain regression for parameters.** Infinigen parameter spaces are
 heterogeneous (continuous, discrete, boolean, seeds) and highly non-smooth; L2
 regression averages over multimodal solutions and produces implausible objects.
-Planned approaches, in order of effort:
+The model is a diffusion model, optionally refined per object:
 
 | Stage | Approach | Notes |
 |---|---|---|
-| C1 | **Retrieval baseline** | Sample 10k–100k assets per generator, render, embed with DINO, nearest-neighbour on the real crops, then refine continuous dimensions from the point cloud. Fast, robust; sets the bar. |
-| C2 | **Generative inverse model** | Diffusion over parameter vectors conditioned on image + geometry features, following DI-PCG (CVPR 2025) but extended to multi-view + point-cloud conditioning. Handles multimodality natively. |
-| C3 | **Analysis-by-synthesis refinement** | Gradient-free search (CMA-ES, few iterations) comparing rendered silhouettes / depth to observed masks / VGGT depth. Infinigen is slow, so budget ≤ 20 evaluations per object. |
+| C1 | **Generative inverse model** | Diffusion over parameter vectors conditioned on image + geometry features, following DI-PCG (CVPR 2025) but extended to multi-view + point-cloud conditioning. Handles multimodality natively. No retrieval baseline stage: we go straight to diffusion. |
+| C2 | **Analysis-by-synthesis refinement** | Gradient-free search (CMA-ES, few iterations) starting from C1 samples, comparing rendered silhouettes / depth to observed masks / VGGT depth. Infinigen is slow, so budget ≤ 20 evaluations per object. |
 
 **Training data.** Infinigen itself is the label generator. For each supported
 generator: sample parameters → build asset → render multi-view RGB + depth + masks
@@ -133,7 +138,7 @@ full pipeline → compare against ground truth. Gives clean, stage-wise metrics:
 | Stage | Metric |
 |---|---|
 | A | camera pose error (ATE/RPE), depth abs-rel, scale error |
-| B | instance detection mAP, tracking ID switches, category accuracy |
+| B | instance mask AP (box AP comes for free), tracking ID switches, category accuracy |
 | C | generator-ID accuracy; parameter error (continuous: normalized MAE; discrete: accuracy); **geometric fidelity** of regenerated asset vs. GT asset (Chamfer, IoU); articulation: joint type/axis/limit accuracy |
 | D | object pose error (translation, yaw), scale error, room layout IoU |
 | End-to-end | scene-level Chamfer, object count precision/recall, "re-render and compare" PSNR/LPIPS against input frames |
@@ -150,7 +155,7 @@ full pipeline → compare against ground truth. Gives clean, stage-wise metrics:
 
 - Per-object image-to-3D (TRELLIS / InstantMesh style) + same placement → no
   articulation, non-editable.
-- Retrieval-only (C1) vs. generative (C2) vs. refined (C3) ablation.
+- Diffusion only (C1) vs. diffusion + refinement (C2) ablation.
 - URDFormer / Articulate-Anything on the articulated subset.
 
 ---
@@ -159,13 +164,12 @@ full pipeline → compare against ground truth. Gives clean, stage-wise metrics:
 
 | Phase | Weeks | Deliverable |
 |---|---|---|
-| **0. Setup** | 1–2 | Infinigen Indoors + Infinigen-Sim running; VGGT-Ω and SAM 2 inference scripts; generator inventory with parameter schemas. |
+| **0. Setup** | 1–2 | Infinigen Indoors + Infinigen-Sim running; VGGT-Ω and SAM 3 inference scripts; generator inventory with parameter schemas. |
 | **1. Synthetic benchmark** | 2–4 | Rendering pipeline for scenes → videos with GT; evaluation harness with the metrics above. |
 | **2. Frozen front end (A+B)** | 4–6 | Instance aggregation producing crops + point clouds; stage A/B metrics on synthetic data. |
-| **3. Retrieval baseline (C1) + placement (D)** | 6–9 | First end-to-end result on synthetic scenes; first scene exported with articulated assets. |
-| **4. Generative inverse model (C2)** | 9–15 | Diffusion parameter model trained on synthetic data; ablation vs. C1. |
-| **5. Refinement (C3) + real video** | 15–19 | Analysis-by-synthesis loop; sim-to-real evaluation; domain randomization tuning. |
-| **6. Write-up** | 19–22 | Paper draft, demo video, code release. |
+| **3. Generative inverse model (C1) + placement (D)** | 6–13 | Diffusion parameter model trained on synthetic data; first end-to-end result on synthetic scenes; first scene exported with articulated assets. |
+| **4. Refinement (C2) + real video** | 13–17 | Analysis-by-synthesis loop; sim-to-real evaluation; domain randomization tuning. |
+| **5. Write-up** | 17–20 | Paper draft, demo video, code release. |
 
 ---
 
@@ -175,9 +179,9 @@ full pipeline → compare against ground truth. Gives clean, stage-wise metrics:
 |---|---|
 | Scale ambiguity in geometry | Use VGGT-Ω metric-scale head; fall back to known-size priors (doors ~2 m, counters ~0.9 m). |
 | Infinigen generators don't cover the object | Predict "no generator" and fall back to a generic box/retrieved mesh; report coverage explicitly. |
-| Parameter non-smoothness / multimodality | Retrieval or diffusion instead of regression; evaluate on geometric fidelity, not raw parameter error. |
+| Parameter non-smoothness / multimodality | Diffusion instead of regression; evaluate on geometric fidelity, not raw parameter error. |
 | Sim-to-real appearance gap | Frozen DINO features, heavy domain randomization, geometry conditioning (point clouds transfer better than RGB). |
-| Infinigen generation speed limits refinement | Cache rendered libraries for retrieval; cap C3 evaluations; parallelize across objects. |
+| Infinigen generation speed limits training data and refinement | Pre-render and cache the training set; cap C2 evaluations; parallelize across objects. |
 | Occlusion / partial views | Multi-view aggregation; train with synthetic occluders; point-cloud completion priors. |
 
 ---
@@ -189,12 +193,11 @@ src/real2proc/
   io/            # schemas + loaders for geometry.npz, instances.json, scene.json (no heavy deps)
   procgen/       # Infinigen generator registry, param schemas, build_asset()
   geometry/      # VGGT-Ω wrappers, keyframe selection, scale/gravity
-  instances/     # detection, SAM 2 tracking, aggregation
+  instances/     # SAM 3 detection / segmentation / tracking, aggregation
   inverse/
     data/        # dataset loaders for rendered training data
-    retrieval/   # C1
-    diffusion/   # C2
-    refine/      # C3 (analysis-by-synthesis via procgen)
+    diffusion/   # C1
+    refine/      # C2 (analysis-by-synthesis via procgen)
   placement/     # plane fitting, OBB, ICP, layout
   assembly/      # scene build, .blend/USD/URDF/MJCF export
   synth/
@@ -206,7 +209,7 @@ configs/
 scripts/
 tests/
 envs/            # real2proc.yml (Python 3.11)
-third_party/     # infinigen, vggt, sam2 (git submodules)
+third_party/     # infinigen, vggt (git submodules); SAM 3 via transformers
 data/  outputs/  # gitignored
 pyproject.toml
 ```
@@ -222,7 +225,7 @@ pins conflict with the ML stack, resolve the conflict in that env and record the
 ## 7. Key references
 
 - VGGT (CVPR 2025) and VGGT-Ω (CVPR 2026) — feed-forward geometry, metric scale, gravity.
-- SAM 2 / SAM 3, Grounding DINO, OWLv2 — open-vocabulary detection and video mask tracking.
+- SAM 3 (Segment Anything with Concepts) — open-vocabulary detection, instance segmentation and video tracking in one model.
 - Infinigen Indoors (CVPR 2024), Infinigen-Sim / Infinigen-Articulated (2025) — generators and articulation export.
 - DI-PCG (CVPR 2025) — diffusion-based inverse procedural generation on Infinigen generators.
 - URDFormer, Articulate-Anything — real-to-sim articulated object recovery baselines.

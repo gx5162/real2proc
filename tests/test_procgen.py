@@ -35,8 +35,6 @@ def test_schema_well_formed(name):
     names = [p.name for p in s.params]
     assert len(names) == len(set(names))
     for p in s.params:
-        if p.active_if:
-            assert p.active_if[0] in names, p.name
         if hasattr(p, "low"):
             assert p.low < p.high or (p.fixed and p.low == p.high), p.name
         if isinstance(p, Categorical):

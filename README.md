@@ -66,5 +66,5 @@ python -m pytest tests -q
 
 ### Not yet covered
 
-The learned components (VGGT-Ω, SAM 2, DINO, PyTorch) are not installed yet; this
+The learned components (VGGT-Ω, SAM 3, DINO, PyTorch) are not installed yet; this
 section will be extended when those modules are added.
