@@ -7,7 +7,7 @@
 Runs the same steps as Infinigen's ``sim_factory.spawn_simready`` (kinematic compile,
 apply modifiers, format exporter) on the object from ``build_asset``, with two changes:
 
-- joint dynamics come from the params (adapter.joint_params), not a random draw;
+- joint dynamics come from the params (Generator.joint_params), not a random draw;
 - URDF inertials are recomputed (``real2proc.io.urdf_inertia``), working around the
   exporter's inertia bug.
 
@@ -27,7 +27,8 @@ import tempfile
 from pathlib import Path
 
 from real2proc.procgen.bpy_cleanup import cleanup_new_datablocks
-from real2proc.procgen.build import build_asset, get_adapter
+from real2proc.procgen.build import build_asset
+from real2proc.procgen.generator import get_generator
 
 FORMATS = ("urdf", "mjcf", "usd")
 _EXTENSIONS = {"urdf": ".urdf", "mjcf": ".xml", "usd": ".usdc"}
@@ -44,13 +45,13 @@ def compile_and_export(
     from infinigen.core.sim.exporters.factory import sim_exporter_factory
     from infinigen.core.util import blender as butil
 
-    adapter = get_adapter(name)
-    cls = adapter.factory_class
+    gen = get_generator(name)
+    cls = gen.factory_class
     blueprint = kinematic_compiler.compile(obj)
     butil.apply_modifiers(obj)
     blueprint["name"] = name
 
-    joint_params = adapter.joint_params(params)
+    joint_params = gen.joint_params(params)
     export = sim_exporter_factory(exporter=fmt, legacy=False)
     with tempfile.TemporaryDirectory(prefix="real2proc_export_") as tmp:
         model_path, _ = export(

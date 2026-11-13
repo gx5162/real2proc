@@ -3,10 +3,11 @@
 import numpy as np
 import pytest
 
-from real2proc.procgen.build import ADAPTERS, build_asset, mesh_fingerprint, sample_params
+from real2proc.procgen.build import build_asset, mesh_fingerprint, sample_params
+from real2proc.procgen.generator import GENERATORS
 from real2proc.procgen.schema import SCHEMAS, Categorical
 
-GENERATORS = sorted(ADAPTERS)
+NAMES = sorted(GENERATORS)
 # Sampling runs a native build, so few seeds per generator. Schemas were generated from
 # seeds 0..99; tests use other seeds, so a branch schema generation never saw shows up
 # as an UnknownDrawError.
@@ -55,12 +56,12 @@ def test_material_weights_match_infinigen(param, registry):
     assert dict(zip(p.choices, p.probs)) == pytest.approx({k: w / total for k, w in ref.items()})
 
 
-@pytest.mark.parametrize("name", GENERATORS)
+@pytest.mark.parametrize("name", NAMES)
 def test_sampling_is_deterministic(name):
     assert sample_params(name, 7) == sample_params(name, 7)
 
 
-@pytest.mark.parametrize("name", GENERATORS)
+@pytest.mark.parametrize("name", NAMES)
 def test_sampled_params_validate(name):
     for seed in range(N_SAMPLE):
         SCHEMAS[name].validate(sample_params(name, 10_000 + seed))
@@ -82,7 +83,7 @@ def test_validate_rejects_bad_params():
 # ---------------------------------------------------------------- build checks
 
 
-@pytest.mark.parametrize("name", GENERATORS)
+@pytest.mark.parametrize("name", NAMES)
 def test_build_is_seed_independent(name):
     """Same params under different seeds -> identical geometry."""
     params = sample_params(name, 100)
@@ -94,15 +95,15 @@ def test_build_is_seed_independent(name):
     _assert_same_geometry(*fps)
 
 
-@pytest.mark.parametrize("name", GENERATORS)
+@pytest.mark.parametrize("name", NAMES)
 def test_build_matches_native(name):
     """Infinigen's own sample, read back into schema params and rebuilt, matches."""
-    adapter = ADAPTERS[name]
+    gen = GENERATORS[name]
     for seed in NATIVE_SEEDS:
-        native_obj, params = adapter.native_build(seed)
+        native_obj, params = gen.native_build(seed)
         native_fp = mesh_fingerprint(native_obj)
         _delete(native_obj)
-        adapter.schema.validate(params)
+        gen.schema.validate(params)
         obj = build_asset(name, params, seed=seed + 1)
         _assert_same_geometry(native_fp, mesh_fingerprint(obj))
         _delete(obj)

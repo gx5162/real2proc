@@ -8,14 +8,15 @@ import pytest
 
 from real2proc.io.mujoco_load import joints, load_model
 from real2proc.io.urdf_inertia import read_inertials
-from real2proc.procgen.build import ADAPTERS, sample_params
+from real2proc.procgen.build import sample_params
 from real2proc.procgen.export import export_asset
+from real2proc.procgen.generator import GENERATORS
 from real2proc.procgen.schema import SCHEMAS
 
 # full (collision) exports + simulation for two generators (hinge and slider joints);
 # every generator gets the kinematic comparison against Infinigen's own export
-GENERATORS = ["cabinet", "drawer"]
-ALL_GENERATORS = sorted(ADAPTERS)
+SIM_NAMES = ["cabinet", "drawer"]
+ALL_NAMES = sorted(GENERATORS)
 PARAM_SEEDS = (3, 7)
 
 
@@ -24,7 +25,7 @@ def exports(tmp_path_factory):
     """{(name, param_seed, fmt): model path}, full (collision) exports."""
     root = tmp_path_factory.mktemp("exports")
     out = {}
-    for name in GENERATORS:
+    for name in SIM_NAMES:
         for s in PARAM_SEEDS:
             params = sample_params(name, s)
             for fmt in ("urdf", "mjcf"):
@@ -50,7 +51,7 @@ def _expected_joints(name, params):
 
 
 @pytest.mark.parametrize("fmt", ["urdf", "mjcf"])
-@pytest.mark.parametrize("name", GENERATORS)
+@pytest.mark.parametrize("name", SIM_NAMES)
 def test_joint_structure_matches_params(exports, name, fmt):
     for s in PARAM_SEEDS:
         params = sample_params(name, s)
@@ -77,7 +78,7 @@ def test_joint_structure_matches_params(exports, name, fmt):
             assert js[0]["axis"][2] * js[1]["axis"][2] < 0
 
 
-@pytest.mark.parametrize("name", GENERATORS)
+@pytest.mark.parametrize("name", SIM_NAMES)
 def test_urdf_has_one_valid_inertial_per_link(exports, name):
     for s in PARAM_SEEDS:
         for link, p in read_inertials(exports[name, s, "urdf"]).items():
@@ -88,7 +89,7 @@ def test_urdf_has_one_valid_inertial_per_link(exports, name):
             assert eig[0] + eig[1] >= eig[2] * (1 - 1e-6), (link, eig)
 
 
-@pytest.mark.parametrize("name", GENERATORS)
+@pytest.mark.parametrize("name", SIM_NAMES)
 def test_urdf_inertia_agrees_with_mujoco(exports, name):
     """Our URDF inertials vs MuJoCo's own mesh integration on the MJCF export.
 
@@ -106,7 +107,7 @@ def test_urdf_inertia_agrees_with_mujoco(exports, name):
             assert urdf.body_mass[bu] == pytest.approx(mjcf.body_mass[bm], rel=0.25)
 
 
-@pytest.mark.parametrize("name", GENERATORS)
+@pytest.mark.parametrize("name", SIM_NAMES)
 def test_joints_open_in_simulation(exports, name):
     """Driving each joint past its friction opens it, without jamming on the collision
     hulls or leaving its limits."""
@@ -128,18 +129,18 @@ def test_joints_open_in_simulation(exports, name):
             assert q < hi + 0.05 * (hi - lo), (name, s, j["name"], q, j["range"])
 
 
-@pytest.mark.parametrize("name", ALL_GENERATORS)
+@pytest.mark.parametrize("name", ALL_NAMES)
 def test_matches_native_spawn_simready(tmp_path, name):
     """Our export of Infinigen's own sample has the same kinematic tree as
     Infinigen's spawn_simready export (dynamics/materials aside)."""
     from infinigen.core.sim.sim_factory import spawn_simready
 
-    adapter = ADAPTERS[name]
+    gen = GENERATORS[name]
     for seed in (5001,):
         native_path, _ = spawn_simready(
             name, exporter="mjcf", export_dir=tmp_path / "native", seed=seed, visual_only=True
         )
-        native_obj, params = adapter.native_build(seed)
+        native_obj, params = gen.native_build(seed)
         from infinigen.core.util import blender as butil
 
         butil.delete(native_obj)

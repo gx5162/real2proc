@@ -1,11 +1,12 @@
-"""Build Infinigen assets from explicit, schema-validated parameters.
+"""Shortcuts for building Infinigen assets by generator name, and a geometry fingerprint.
 
     from real2proc.procgen.build import build_asset, sample_params
 
-    params = sample_params("cabinet", seed=0)      # or a model's prediction
-    params["cell_width"] = 0.8
-    obj = build_asset("cabinet", params, seed=0)   # bpy object, via Infinigen's spawn_asset
+    params = sample_params("drawer", seed=0)       # or a model's prediction
+    params["size[1]"] = 1.2
+    obj = build_asset("drawer", params, seed=0)    # bpy object
 
+Same as ``get_generator(name).sample(...)`` / ``.build(...)``; see ``procgen.generator``.
 Geometry is a pure function of ``params``. ``seed`` only affects appearance randomness
 inside material shaders. Joint dynamics (damping etc.) are export-time settings and are
 not applied by ``build_asset``.
@@ -15,36 +16,17 @@ from __future__ import annotations
 
 import numpy as np
 
-from real2proc.procgen.adapter import Adapter
-from real2proc.procgen.schema import available
-
-ADAPTERS: dict[str, Adapter] = {n: Adapter(n) for n in available()}
-
-
-def get_adapter(name: str) -> Adapter:
-    try:
-        return ADAPTERS[name]
-    except KeyError:
-        raise KeyError(f"no adapter for {name!r}; available: {sorted(ADAPTERS)}") from None
+from real2proc.procgen.generator import get_generator
 
 
 def sample_params(name: str, seed: int) -> dict:
-    """Sample schema params from Infinigen's prior.
-
-    Records a native Infinigen build (needs bpy; costs one build, 0.2-3 s).
-    """
-    adapter = get_adapter(name)
-    params = adapter.sample(np.random.default_rng(seed))
-    adapter.schema.validate(params)
-    return params
+    """Params from Infinigen's prior (one recorded native build, 0.2-3 s; needs bpy)."""
+    return get_generator(name).sample(np.random.default_rng(seed))
 
 
 def build_asset(name: str, params: dict, seed: int = 0):
     """Build one asset with exactly ``params``; returns the bpy object."""
-    adapter = get_adapter(name)
-    adapter.schema.validate(params)
-    factory = adapter.make_factory(params, seed)
-    return factory.spawn_asset(i=0)
+    return get_generator(name).build(params, seed)
 
 
 def mesh_fingerprint(obj, decimals: int = 6) -> dict:

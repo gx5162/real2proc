@@ -196,7 +196,7 @@ src/real2proc/
   instances/     # SAM 3 detection / segmentation / tracking, aggregation
   inverse/
     data/        # dataset loaders for rendered training data
-    diffusion/   # C1
+    dipcg/       # C1 model + diffusion, copied from DI-PCG (research-only license)
     refine/      # C2 (analysis-by-synthesis via procgen)
   placement/     # plane fitting, OBB, ICP, layout
   assembly/      # scene build, .blend/USD/URDF/MJCF export

@@ -32,3 +32,5 @@ testpaths = ["tests"]
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+# third-party code copied verbatim; keep it identical to upstream
+extend-exclude = ["src/real2proc/inverse/dipcg"]

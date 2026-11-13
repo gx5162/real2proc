@@ -11,13 +11,14 @@ import argparse
 import json
 from pathlib import Path
 
-from real2proc.procgen.build import ADAPTERS, sample_params
+from real2proc.procgen.build import sample_params
 from real2proc.procgen.export import FORMATS, export_asset
+from real2proc.procgen.generator import GENERATORS
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
-    ap.add_argument("-n", "--name", required=True, choices=sorted(ADAPTERS))
+    ap.add_argument("-n", "--name", required=True, choices=sorted(GENERATORS))
     src = ap.add_mutually_exclusive_group(required=True)
     src.add_argument("--params", type=Path, help="JSON file of schema params")
     src.add_argument("--sample-seed", type=int, help="sample params from the prior")
