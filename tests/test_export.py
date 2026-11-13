@@ -1,0 +1,145 @@
+"""Export of params-built assets to URDF / MJCF. Requires bpy + Infinigen + mujoco."""
+
+from pathlib import Path
+
+import mujoco
+import numpy as np
+import pytest
+
+from real2proc.io.mujoco_load import joints, load_model
+from real2proc.io.urdf_inertia import read_inertials
+from real2proc.procgen.adapters.cabinet import n_doors
+from real2proc.procgen.build import ADAPTERS, sample_params
+from real2proc.procgen.export import export_asset
+
+GENERATORS = sorted(ADAPTERS)
+PARAM_SEEDS = (3, 7)
+
+
+@pytest.fixture(scope="module")
+def exports(tmp_path_factory):
+    """{(name, param_seed, fmt): model path}, full (collision) exports."""
+    root = tmp_path_factory.mktemp("exports")
+    out = {}
+    for name in GENERATORS:
+        for s in PARAM_SEEDS:
+            params = sample_params(name, s)
+            for fmt in ("urdf", "mjcf"):
+                out[name, s, fmt] = export_asset(
+                    name, params, root / f"{name}_{s}_{fmt}", fmt, seed=s
+                )
+    return out
+
+
+def _expected_joints(name, params):
+    if name == "cabinet":
+        return "hinge", n_doors(params)
+    return "slide", params["n_rows"] * params["n_columns"]
+
+
+@pytest.mark.parametrize("fmt", ["urdf", "mjcf"])
+@pytest.mark.parametrize("name", GENERATORS)
+def test_joint_structure_matches_params(exports, name, fmt):
+    for s in PARAM_SEEDS:
+        params = sample_params(name, s)
+        js = joints(load_model(exports[name, s, fmt]))
+        kind, count = _expected_joints(name, params)
+        assert [j["type"] for j in js] == [kind] * count, (s, js)
+        for j in js:
+            assert j["limited"]
+            if name == "cabinet":
+                np.testing.assert_allclose(np.abs(j["axis"]), [0, 0, 1], atol=1e-6)
+                np.testing.assert_allclose(j["range"], [0.0, 2.3], atol=1e-5)
+                assert j["damping"] == pytest.approx(params["hinge_damping"])
+            else:
+                np.testing.assert_allclose(j["axis"], [1, 0, 0], atol=1e-6)
+                lo, hi = j["range"]
+                assert lo == 0.0 and 0.05 < hi < params["depth"]
+                assert j["damping"] == pytest.approx(params["slider_damping"])
+        if name == "cabinet" and count == 2:  # doors hinge on opposite sides
+            assert js[0]["axis"][2] * js[1]["axis"][2] < 0
+
+
+@pytest.mark.parametrize("name", GENERATORS)
+def test_urdf_has_one_valid_inertial_per_link(exports, name):
+    for s in PARAM_SEEDS:
+        for link, p in read_inertials(exports[name, s, "urdf"]).items():
+            assert p.mass > 0, link
+            eig = np.linalg.eigvalsh(p.inertia)
+            assert eig.min() > 0, (link, eig)
+            # triangle inequality of principal moments (physically realisable body)
+            assert eig[0] + eig[1] >= eig[2] * (1 - 1e-6), (link, eig)
+
+
+@pytest.mark.parametrize("name", GENERATORS)
+def test_urdf_inertia_agrees_with_mujoco(exports, name):
+    """Our URDF inertials vs MuJoCo's own mesh integration on the MJCF export.
+
+    The MJCF computes inertia from the convex collision hulls, which overfill slightly,
+    so compare mass-normalised principal moments of the moving links.
+    """
+    for s in PARAM_SEEDS:
+        urdf = load_model(exports[name, s, "urdf"])
+        mjcf = load_model(exports[name, s, "mjcf"])
+        for ju, jm in zip(joints(urdf), joints(mjcf)):
+            bu, bm = ju["body"], jm["body"]
+            iu = np.sort(urdf.body_inertia[bu]) / urdf.body_mass[bu]
+            im = np.sort(mjcf.body_inertia[bm]) / mjcf.body_mass[bm]
+            np.testing.assert_allclose(iu, im, rtol=0.05, err_msg=f"{name} {s} {ju['name']}")
+            assert urdf.body_mass[bu] == pytest.approx(mjcf.body_mass[bm], rel=0.25)
+
+
+@pytest.mark.parametrize("name", GENERATORS)
+def test_joints_open_in_simulation(exports, name):
+    """Driving each joint past its friction opens it, without jamming on the collision
+    hulls or leaving its limits."""
+    for s in PARAM_SEEDS:
+        model = load_model(exports[name, s, "mjcf"])
+        data = mujoco.MjData(model)
+        js = joints(model)
+        for k, j in enumerate(js):
+            # enough to beat Infinigen's frictionloss (1000) and damping
+            data.qfrc_applied[model.jnt_dofadr[k]] = 2.0 * (j["frictionloss"] + 100)
+        for _ in range(int(2.0 / model.opt.timestep)):
+            mujoco.mj_step(model, data)
+        assert np.isfinite(data.qpos).all()
+        for k, j in enumerate(js):
+            q = data.qpos[model.jnt_qposadr[k]]
+            lo, hi = j["range"]
+            assert q > lo + 0.5 * (hi - lo), (name, s, j["name"], q, j["range"])
+            # MuJoCo limits are soft: a joint pushed into its limit sinks in slightly
+            assert q < hi + 0.05 * (hi - lo), (name, s, j["name"], q, j["range"])
+
+
+@pytest.mark.parametrize("name", GENERATORS)
+def test_matches_native_spawn_simready(tmp_path, name):
+    """Our export of Infinigen's own sample has the same kinematic tree as
+    Infinigen's spawn_simready export (dynamics/materials aside)."""
+    from infinigen.core.sim.sim_factory import spawn_simready
+
+    adapter = ADAPTERS[name]
+    for seed in (1001, 1002, 1003):
+        native_path, _ = spawn_simready(
+            name, exporter="mjcf", export_dir=tmp_path / "native", seed=seed, visual_only=True
+        )
+        native_obj, params = adapter.native_build(seed)
+        from infinigen.core.util import blender as butil
+
+        butil.delete(native_obj)
+        ours_path = export_asset(
+            name, params, tmp_path / f"ours_{seed}", "mjcf", seed=seed, visual_only=True
+        )
+        a, b = load_model(native_path), load_model(ours_path)
+        assert a.nbody == b.nbody and a.njnt == b.njnt
+        np.testing.assert_allclose(a.body_pos, b.body_pos, atol=1e-5)
+        np.testing.assert_allclose(a.jnt_pos, b.jnt_pos, atol=1e-5)
+        np.testing.assert_allclose(a.jnt_axis, b.jnt_axis, atol=1e-6)
+        np.testing.assert_allclose(a.jnt_range, b.jnt_range, atol=1e-6)
+        np.testing.assert_array_equal(a.jnt_type, b.jnt_type)
+
+
+def test_export_is_reproducible(tmp_path):
+    params = sample_params("drawer", 5)
+    paths = [export_asset("drawer", params, tmp_path / f"run{k}", "urdf", seed=5) for k in range(2)]
+    texts = [Path(p).read_text() for p in paths]
+    assert texts[0] == texts[1]

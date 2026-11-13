@@ -57,10 +57,11 @@ this platform`; this is a false positive and can be ignored.
 python -c "import bpy, infinigen, real2proc; print(bpy.app.version_string)"
 # expected: 4.2.0
 
-# build one articulated cabinet and export it as URDF (~5 s)
-cd third_party/infinigen
-python scripts/spawn_asset.py -n cabinet -s 1001 -exp urdf -dir ../../outputs/sim_exports
-cd ../..
+# build one articulated cabinet from sampled params and export it as URDF (~5 s)
+python scripts/export_asset.py -n cabinet --sample-seed 3 -f urdf -o outputs/sim/cabinet_3
+
+# tests (~2.5 min; build, export and MuJoCo checks)
+python -m pytest tests -q
 ```
 
 ### Not yet covered
