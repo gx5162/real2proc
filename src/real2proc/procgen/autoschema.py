@@ -286,8 +286,16 @@ def make_schema(name: str, runs: list[list[Draw]]) -> AutoSchema:
             fixed = low == high
             if isinstance(d0.value, list):
                 sizes = {len(d.value) for d in draws}
-                size = sizes.pop() if len(sizes) == 1 else None
-                params.append(Vector(**common, fixed=fixed, size=size, low=low, high=high))
+                params.append(
+                    Vector(
+                        **common,
+                        fixed=fixed,
+                        size=sizes.pop() if len(sizes) == 1 else None,
+                        max_size=max(len(d.value) for d in draws),
+                        low=low,
+                        high=high,
+                    )
+                )
             else:
                 params.append(Continuous(**common, fixed=fixed, low=low, high=high))
         elif d0.kind == INTEGER and isinstance(d0.value, list):
@@ -298,6 +306,7 @@ def make_schema(name: str, runs: list[list[Draw]]) -> AutoSchema:
                     **common,
                     fixed=low == high,
                     size=sizes.pop() if len(sizes) == 1 else None,
+                    max_size=max(len(d.value) for d in draws),
                     low=low,
                     high=high,
                     integer=True,

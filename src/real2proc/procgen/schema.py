@@ -53,12 +53,14 @@ class Categorical(Param):
 @dataclass(frozen=True)
 class Vector(Param):
     """Vector of values from one draw with numpy ``size=n``; ``size=None`` when the
-    length depends on other draws. ``integer`` for randint vectors."""
+    length depends on other draws, with ``max_size`` the longest seen. ``integer`` for
+    randint vectors."""
 
     size: int | None
     low: float
     high: float
     integer: bool = False
+    max_size: int | None = None
 
 
 PARAM_TYPES = {c.__name__: c for c in (Continuous, Integer, Categorical, Vector)}

@@ -268,20 +268,36 @@ def _finish(log: DrawLog, site, kind, name, fn, args, kwargs, low, high):
     else:
         if site not in log.values:
             raise KeyError(f"no value for draw {site!r} ({name})")
+        # Replayed values may come from a model rather than a recording, so they are fit
+        # to what this call can take (options and sizes can depend on earlier draws);
+        # the log records the value actually used.
         value = log.values[site]
         if kind == CHOICE:
-            result = opts[int(value)]
+            value = min(max(int(value), 0), len(opts) - 1)
+            result = opts[value]
         elif kind == CLASS:
             matches = [c for c in opts if c.__name__ == value]
-            if not matches:
-                raise ValueError(f"{value!r} not among {options} at {site}")
+            if not matches:  # class not offered by this call's registry: most likely one
+                matches = [opts[int(np.argmax(weights))]]
+                value = matches[0].__name__
             result = matches[0]
         elif isinstance(value, list):
+            size = _size_arg(name, args, kwargs)
+            if isinstance(size, (int, np.integer)) and len(value) != size:
+                value = (value + value[-1:] * int(size))[: int(size)]  # cut, or pad
             result = np.array(value)
         else:
             result = value
     log.draws.append(Draw(site, kind, value, low, high, options, weights, name))
     return result
+
+
+def _size_arg(name: str, args, kwargs):
+    """The ``size`` argument of a numpy sampling call (third positional argument for
+    uniform / normal / randint / binomial)."""
+    if name in ("uniform", "normal", "randint", "binomial"):
+        return kwargs.get("size", args[2] if len(args) > 2 else None)
+    return None
 
 
 def _index_of(options, result) -> int:

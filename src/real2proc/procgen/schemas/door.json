@@ -937,7 +937,8 @@
     "size": null,
     "low": 1,
     "high": 3,
-    "integer": true
+    "integer": true,
+    "max_size": 2
    },
    {
     "type": "Vector",
@@ -947,7 +948,8 @@
     "size": null,
     "low": 2,
     "high": 4,
-    "integer": true
+    "integer": true,
+    "max_size": 4
    }
   ]
  },
