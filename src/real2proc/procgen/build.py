@@ -29,11 +29,12 @@ def build_asset(name: str, params: dict, seed: int = 0):
     return get_generator(name).build(params, seed)
 
 
-def mesh_fingerprint(obj, decimals: int = 6) -> dict:
-    """Summary of an object's evaluated face geometry, for equality checks.
+def face_vertices(obj) -> tuple[np.ndarray, int]:
+    """(object-space coords [n, 3] of the evaluated mesh's vertices used by a face,
+    number of faces).
 
-    Ignores vertices not used by any face (Infinigen sim assets carry isolated joint
-    marker vertices).
+    Skips vertices not used by any face (Infinigen sim assets carry isolated joint
+    marker vertices, which would inflate a bounding box).
     """
     import bpy
 
@@ -41,14 +42,21 @@ def mesh_fingerprint(obj, decimals: int = 6) -> dict:
     ev = obj.evaluated_get(dg)
     me = ev.to_mesh()
     try:
-        co = np.array([v.co[:] for v in me.vertices]).reshape(-1, 3)
+        co = np.empty(len(me.vertices) * 3)
+        me.vertices.foreach_get("co", co)
+        co = co.reshape(-1, 3)
+        idx = np.empty(len(me.loops), dtype=np.int32)
+        me.loops.foreach_get("vertex_index", idx)
         used = np.zeros(len(co), dtype=bool)
-        for poly in me.polygons:
-            used[list(poly.vertices)] = True
-        co = co[used]
-        n_faces = len(me.polygons)
+        used[idx] = True
+        return co[used], len(me.polygons)
     finally:
         ev.to_mesh_clear()
+
+
+def mesh_fingerprint(obj, decimals: int = 6) -> dict:
+    """Summary of an object's evaluated face geometry, for equality checks."""
+    co, n_faces = face_vertices(obj)
     if len(co) == 0:
         return {"n_verts": 0, "n_faces": n_faces}
     return {

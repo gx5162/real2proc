@@ -77,6 +77,20 @@ class ParamEncoding:
     def __repr__(self) -> str:
         return f"ParamEncoding({self.schema.name!r}, {len(self.slots)} params, dim={self.dim})"
 
+    @property
+    def fingerprint(self) -> str:
+        """Hash of the schema and the vector layout. Stored next to encoded data, so a
+        changed schema or encoding is detected instead of silently misread."""
+        import hashlib
+        import json
+
+        key = json.dumps(
+            [self.schema.to_dict(), [(s.name, s.kind, s.start, s.stop) for s in self.slots]],
+            sort_keys=True,
+            default=str,
+        )
+        return hashlib.sha1(key.encode()).hexdigest()[:16]
+
     def encode(self, params: dict) -> tuple[np.ndarray, np.ndarray]:
         """-> (x, mask), both float32 [dim]. Fixed params in ``params`` are ignored."""
         known = {p.name for p in self.schema.params}

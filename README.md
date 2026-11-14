@@ -60,9 +60,22 @@ python -c "import bpy, infinigen, real2proc; print(bpy.app.version_string)"
 # build one articulated cabinet from sampled params and export it as URDF (~5 s)
 python scripts/export_asset.py -n cabinet --sample-seed 3 -f urdf -o outputs/sim/cabinet_3
 
-# tests (~2.5 min; build, export and MuJoCo checks)
+# tests (~7 min; build, export, encoding, data generation and MuJoCo checks)
 python -m pytest tests -q
 ```
+
+### Training data for the inverse model
+
+```bash
+# one shard: 100 cabinet samples, each with encoded params + 24 views (RGBA, depth, cameras)
+python scripts/gen_train_data.py cabinet --seed 7 -n 100
+```
+
+Output: `data/synth/objects/<generator>/shard_<seed>.npz`, about 0.8 MB per sample at
+256 px. `x` / `x_mask` are the encoded params, ready for training. Every shard needs its
+own seed; for more data, run more shards. See `src/real2proc/synth/objects/datagen.py`
+for the shard layout and randomization. On a Slurm cluster, each array task of
+`scripts/slurm/gen_train_data.sh` renders one shard (usage in its header).
 
 ### Not yet covered
 
