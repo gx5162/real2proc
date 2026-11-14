@@ -97,11 +97,63 @@ The model is a diffusion model, optionally refined per object:
 | C1 | **Generative inverse model** | Diffusion over parameter vectors conditioned on image + geometry features, following DI-PCG (CVPR 2025) but extended to multi-view + point-cloud conditioning. Handles multimodality natively. No retrieval baseline stage: we go straight to diffusion. |
 | C2 | **Analysis-by-synthesis refinement** | Gradient-free search (CMA-ES, few iterations) starting from C1 samples, comparing rendered silhouettes / depth to observed masks / VGGT depth. Infinigen is slow, so budget ≤ 20 evaluations per object. |
 
-**Training data.** Infinigen itself is the label generator. For each supported
-generator: sample parameters → build asset → render multi-view RGB + depth + masks
-under randomized lighting, materials, camera jitter, and clutter/occlusion. Store
-parameters as ground truth. Domain randomization and frozen foundation-model
-features are the main sim-to-real mitigations.
+**Shared C1 model on the DI-PCG backbone.** DI-PCG trains one DiT per generator. Its
+DiT already makes one token per parameter (`x_embedder = Linear(1, hidden)`), so one
+model can serve all 18 generators (encoded dims 27 for faucet up to 235 for lamp) with
+small changes in `inverse/dipcg/`:
+
+1. *Variable length:* each batch holds one generator, so there's no padding and no
+   self-attention mask (timm's `Attention` takes none); `input_size` = max dim (235)
+   and the fixed sin-cos `pos_embed` is sliced to `[:, :T]`. The batch sampler in
+   `inverse/data/` groups samples by generator.
+2. *Generator identity:* a learned generator embedding (`nn.Embedding(18, hidden)`)
+   added to the timestep conditioning, plus a learned per-parameter embedding (one row
+   per slot across all generators, ~1.5k rows), so token *i* is "cabinet width" vs.
+   "lamp shade radius" rather than just position *i*. `forward(x, t, y, generator)`.
+3. *Loss mask:* `training_losses` averages the MSE only over slots with `x_mask = 1`
+   (padding of variable-length vectors, unreachable values). Needed for per-generator
+   models too.
+4. *Sampling:* initial noise of shape `(B, 1, dim[g])` for the chosen generator.
+
+Training one generator is the shared model restricted to one generator, so this is
+also the per-generator baseline. Start with cabinet, drawer, door, refrigerator.
+
+**Training data.** Infinigen itself is the label generator
+(`synth/objects/datagen.py`, `scripts/gen_data.py`). For each generator: sample
+parameters from Infinigen's prior → build asset → render 24 views (RGBA with
+transparent background, depth, cameras; Cycles on the GPU, 256 px) under randomized
+lighting and cameras. Output follows DI-PCG's dataset layout: per generator, one folder
+per object (`params.txt`, `sample.json` with encoded `x` / `x_mask` and cameras, one
+RGBA + depth PNG per view), `params_dict.txt`, and `train_list_mv.txt` /
+`test_list_mv.txt` (split by object, 10% test); `generators.json` at the root fixes
+generator ids, dims and slot offsets for the shared model. On Slurm, one command
+(`scripts/slurm/gen_data.sh`) submits the render array (one GPU task = n samples
+of one generator, seeded by its job id, following the infinigen_workspaces pattern)
+and an index job that writes the list files once the array ends. DINOv2 features are
+computed during training rather than cached per image as in DI-PCG (that cache would be
+~20x the images).
+
+**Domain randomization: clean data, noise in the loader.** Real inputs are crops
+from phone video: occluded, truncated, cluttered, unevenly lit, with imperfect SAM 3
+masks and noisy VGGT geometry. Rendered data stays clean so noise can be changed or ablated
+without re-rendering and is fresh each epoch; only what needs Blender is rendered in.
+
+| Noise | Where |
+|---|---|
+| Random lights + ambient (done); HDRI environment maps (to add) | render |
+| Floor / back wall for contact shadows (optional) | render |
+| Background: composite real indoor images (e.g. ScanNet++ frames) | loader |
+| Occlusion: paste other samples' objects in front, depth-tested; 2D cut-outs | loader |
+| Truncation: random crops cutting the object at the frame edge | loader |
+| SAM 3–like mask errors: erode / dilate / jitter / dropout | loader |
+| Camera: colour jitter, blur, JPEG, sensor noise | loader |
+| VGGT-like geometry noise: depth / point noise, holes, scale error | loader |
+| View dropout: random subset of the 24 views | loader |
+
+Cap occlusion of the parts that determine parameters (or ramp it up), and check the
+sim-to-real gap on a few real crops before tuning the noise much. Domain
+randomization and frozen foundation-model features are the main sim-to-real
+mitigations.
 
 **Articulated generators first.** Target Infinigen-Sim / Infinigen-Articulated
 categories (cabinets, drawers, doors, fridges, ovens, etc.) as the initial scope —

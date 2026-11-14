@@ -1,55 +1,58 @@
-"""Training data generator for the inverse model (C1): Infinigen samples, rendered and
-encoded, written in shards ready to train on.
+"""Training / eval data generator for the inverse model (C1), written in DI-PCG's
+dataset layout (one folder per object, one PNG per view, list files per split).
 
-One sample = one generator asset under Infinigen's own prior, rendered from several
-views with randomized cameras and lighting (Cycles on the GPU, or EEVEE; transparent
-background), with its params already encoded (``inverse.encoding``). One call of
-``generate_shard`` (one Slurm array task) renders n samples of one generator from one
-shard seed into one file:
+One sample = one generator asset under Infinigen's own prior, rendered from 24 views
+with randomized cameras and lighting (Cycles on the GPU, or EEVEE; transparent
+background). One ``generate_samples`` call (one Slurm array task) renders n samples of
+one generator for one split; ``build_index`` then writes the list files:
 
-    <out>/<generator>/shard_<seed>.npz       (n samples, V = 24 views, R px)
-        x        [n, D] float32    encoded params (``ParamEncoding(schema).encode``)
-        x_mask   [n, D] float32    1 where x is a target (loss mask)
-        rgba     [n, V, R, R, 4]   uint8; alpha = coverage, background transparent
-        depth    [n, V, R, R]      float16, metres along the camera axis, 0 = background
-        K        [n, V, 3, 3]      intrinsics
-        c2w      [n, V, 4, 4]      camera-to-world, OpenCV axes (x right, y down, z fwd)
-        bbox     [n, 2, 3]         object bbox (min, max), world = asset frame
-        index, seed   [n]          sample index in the shard; its build seed
-        params, lighting  [n]      JSON: raw params (to re-encode without re-rendering),
-                                   lighting description
-        meta               JSON: generator, shard seed, encoding fingerprint, dim,
-                                   render config
+    <out>/
+      generators.json                  fixed generator order for a shared model: id,
+                                       dim, offset of its slots, encoding fingerprint
+      <generator>/
+        params_dict.txt                schema + encoding layout (JSON)
+        train_list_mv.txt              one view per line: "<id>/<id>_<view>.png"
+        test_list_mv.txt
+        <id>/                          id = "<task seed>_<i:03d>"
+          params.txt                   raw params (JSON), as in DI-PCG
+          sample.json                  encoded x / x_mask, cameras (K, c2w per view,
+                                       OpenCV axes), bbox, build seed, lighting, split
+          <id>_<view:02d>.png          RGBA, alpha = coverage, background transparent
+          <id>_<view:02d>_depth.png    uint16 millimetres along the camera axis, 0 = bg
+        manifests/<split>_<seed>.txt   list lines of each task (``build_index`` input)
 
-    from real2proc.synth.objects.datagen import generate_shard, read_shard
-    path = generate_shard("drawer", 100, seed=7, out_root="data/synth/objects")
-    shard = read_shard(path)
+    from real2proc.synth.objects.datagen import generate_samples, build_index, read_sample
+    generate_samples("drawer", 100, seed=7, out_root="data/synth/objects", split="train")
+    build_index("data/synth/objects")
+    s = read_sample("data/synth/objects/drawer/7_000")
 
-``read_shard`` refuses a shard whose encoding fingerprint differs from the current
-schema / layout; re-encode ``x`` from ``params`` then. Compressed, a sample takes about
-0.9 MB (24 views at 256 px).
+Like DI-PCG, the split is by object and the list files are what a Dataset reads
+(``id = line.split("/")[0]``). ``read_sample`` refuses a sample whose encoding
+fingerprint differs from the current schema / layout; re-encode from params.txt then.
+A sample takes about 0.9 MB (24 views at 256 px, 49 files).
 
 Params come from a native build (``autoschema.record_build``), so each sample costs one
 build. Geometry is a pure function of ``params``; ``seed`` drives material shader
 internals, so ``Generator.build(params, seed)`` reproduces the asset. Joints are at
-rest. The background is transparent so a loader can composite any background; with
-Cycles, glass is see-through in alpha too (it still has depth, so the mask covers it).
+rest. With Cycles, glass is see-through in alpha (it still has depth).
 
 Asset frame: Z up, the object's front faces +X (azimuth 0). Cycles (default, OptiX /
-CUDA, denoised) takes ~0.15 s per 256 px view on an RTX 5080; EEVEE (``engine="eevee"``)
-is faster but compiles shaders for every new material (seconds each).
+CUDA, denoised) takes ~0.15 s per 256 px view on an RTX 5080.
 
-Needs bpy + Infinigen and an NVIDIA GPU (real2proc env). ``sample_cameras`` and
-``read_shard`` don't.
+Needs bpy + Infinigen and an NVIDIA GPU (real2proc env). ``sample_cameras``,
+``read_sample`` and ``build_index`` don't.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import sys
 import tempfile
 import time
 import zlib
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -139,9 +142,9 @@ def sample_cameras(center, radius: float, cfg: RenderConfig, rng: np.random.Gene
     return views
 
 
-def sample_seed(name: str, index: int, shard_seed: int = 0, attempt: int = 0) -> int:
-    """Build seed for sample ``index`` of a ``name`` shard (stable across runs)."""
-    ss = np.random.SeedSequence([shard_seed, zlib.crc32(name.encode()), index, attempt])
+def sample_seed(name: str, index: int, task_seed: int = 0, attempt: int = 0) -> int:
+    """Build seed for sample ``index`` of a ``name`` task (stable across runs)."""
+    ss = np.random.SeedSequence([task_seed, zlib.crc32(name.encode()), index, attempt])
     return int(ss.generate_state(1)[0] & 0x7FFFFFFF)
 
 
@@ -173,6 +176,22 @@ def _setup_cycles(sc, samples: int) -> str:
     # composited background is seen through windows / oven doors
     sc.cycles.film_transparent_glass = True
     return f"{kind} {gpus[0].name}"
+
+
+@contextmanager
+def _silence_stdout():
+    """Send the process's stdout (file descriptor 1, which Blender's C code writes to)
+    to /dev/null. Errors still reach stderr."""
+    sys.stdout.flush()
+    saved = os.dup(1)
+    devnull = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(devnull, 1)
+    try:
+        yield
+    finally:
+        os.dup2(saved, 1)
+        os.close(saved)
+        os.close(devnull)
 
 
 class Stage:
@@ -245,7 +264,8 @@ class Stage:
         self.camera.matrix_world = Matrix(view["c2w_blender"].tolist())
         self.camera.data.angle = view["fov"]
         self.scene.render.filepath = str(self.tmp / "rgba.png")
-        bpy.ops.render.render(write_still=True)
+        with _silence_stdout():  # Blender prints ~50 progress lines per render
+            bpy.ops.render.render(write_still=True)
         with Image.open(self.tmp / "rgba.png") as im:
             rgba = np.asarray(im.convert("RGBA")).copy()
 
@@ -358,11 +378,11 @@ def render_sample(
     index: int,
     cfg: RenderConfig,
     stage: Stage,
-    shard_seed: int = 0,
+    task_seed: int = 0,
     max_attempts: int = 5,
 ) -> dict:
     """Build and render sample ``index`` of ``name``; returns its arrays and labels
-    (one row of a shard, see ``SHARD_KEYS``)."""
+    (``write_sample`` writes it)."""
     import bpy
 
     from real2proc.procgen.bpy_cleanup import cleanup_new_datablocks
@@ -372,7 +392,7 @@ def render_sample(
     t0 = time.time()
     with cleanup_new_datablocks():
         for attempt in range(max_attempts):
-            seed = sample_seed(name, index, shard_seed, attempt)
+            seed = sample_seed(name, index, task_seed, attempt)
             try:
                 obj, params = build_native(name, seed)
                 break
@@ -398,7 +418,7 @@ def render_sample(
         "seed": seed,
         "params": params,
         "rgba": np.stack([r[0] for r in rendered]),
-        "depth": np.stack([r[1] for r in rendered]).astype(np.float16),
+        "depth": np.stack([r[1] for r in rendered]),
         "K": np.stack([v["K"] for v in views]).astype(np.float32),
         "c2w": np.stack([v["c2w"] for v in views]).astype(np.float32),
         "bbox": np.stack([lo, hi]).astype(np.float32),
@@ -407,77 +427,113 @@ def render_sample(
     }
 
 
-# ------------------------------------------------------------------ shards
+# ------------------------------------------------------------------ DI-PCG layout
 
-# per-sample arrays in a shard, stacked over its n samples
-SHARD_KEYS = ("index", "seed", "x", "x_mask", "rgba", "depth", "K", "c2w", "bbox")
-
-
-def shard_path(out_root, name: str, seed: int) -> Path:
-    return Path(out_root) / name / f"shard_{seed}.npz"
+DEPTH_SCALE = 1000.0  # depth PNGs: uint16 millimetres
+SPLITS = ("train", "test")
+LIST_FILES = {"train": "train_list_mv.txt", "test": "test_list_mv.txt"}
 
 
-def generate_shard(
+def sample_id(seed: int, index: int) -> str:
+    return f"{seed}_{index:03d}"
+
+
+def manifest_path(out_root, name: str, split: str, seed: int) -> Path:
+    return Path(out_root) / name / "manifests" / f"{split}_{seed}.txt"
+
+
+def write_sample(row: dict, sample_dir: Path, info: dict) -> list[str]:
+    """Write one rendered sample (``render_sample`` output plus x / x_mask) to
+    ``sample_dir``, via a temp dir renamed when complete. Returns its list lines."""
+    from PIL import Image
+
+    sid = sample_dir.name
+    tmp = sample_dir.with_name(f".{sid}.tmp")
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True)
+    lines = []
+    for v in range(len(row["rgba"])):
+        stem = f"{sid}_{v:02d}"
+        Image.fromarray(row["rgba"][v]).save(tmp / f"{stem}.png")
+        mm = np.round(row["depth"][v].astype(np.float64) * DEPTH_SCALE)
+        Image.fromarray(mm.clip(0, 65535).astype(np.uint16)).save(tmp / f"{stem}_depth.png")
+        lines.append(f"{sid}/{stem}.png")
+    (tmp / "params.txt").write_text(json.dumps(row["params"], default=_json_default))
+    meta = {
+        **info,
+        "index": row["index"],
+        "seed": row["seed"],
+        "x": row["x"].tolist(),
+        "x_mask": row["x_mask"].tolist(),
+        "K": row["K"].tolist(),
+        "c2w": row["c2w"].tolist(),
+        "bbox": row["bbox"].tolist(),
+        "lighting": row["lighting"],
+        "seconds": round(row["seconds"], 2),
+    }
+    (tmp / "sample.json").write_text(json.dumps(meta))
+    tmp.rename(sample_dir)
+    return lines
+
+
+def generate_samples(
     name: str,
     n: int,
     seed: int,
     out_root,
+    split: str = "train",
     cfg: RenderConfig = RenderConfig(),
     stage: Stage | None = None,
 ) -> dict:
-    """Render ``n`` samples of ``name`` from shard seed ``seed`` into
-    ``shard_<seed>.npz`` (written to a temp file and renamed when complete, so the file
-    exists only if the shard finished). Raises if the shard already exists: every
-    shard needs its own seed.
+    """Render ``n`` samples of ``name`` from task seed ``seed`` into
+    ``<out_root>/<name>/<seed>_<i>/`` and list them in the task's manifest (appended
+    after each sample, so a crashed task keeps what it finished). Raises if ``seed``
+    was already used for ``name``.
 
-    A sample that fails is left out of the shard (its error is returned).
-    Returns {"path" (None if every sample failed), "done": [...], "failed": {index: error}}.
+    A sample that fails is skipped (its error is returned).
+    Returns {"manifest", "done": [ids], "failed": {index: error}}.
     """
     from real2proc.inverse.encoding import ParamEncoding
     from real2proc.procgen.schema import SCHEMAS
 
-    path = shard_path(out_root, name, seed)
-    if path.exists():
-        raise FileExistsError(f"{path} exists; use another seed")
+    if split not in SPLITS:
+        raise ValueError(f"split must be one of {SPLITS}, got {split!r}")
+    gen_dir = Path(out_root) / name
+    if any((gen_dir / "manifests").glob(f"*_{seed}.txt")):
+        raise FileExistsError(f"{name}: seed {seed} already used in {gen_dir}; use another seed")
+    manifest = manifest_path(out_root, name, split, seed)
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.touch()
+
     enc = ParamEncoding(SCHEMAS[name])
     own_stage = stage is None
     stage = stage or Stage(cfg)
-    rows, failed = [], {}
+    info = {
+        "generator": name,
+        "split": split,
+        "task_seed": seed,
+        "encoding": enc.fingerprint,
+        "render": {**asdict(cfg), "device": stage.device},
+    }
+    done, failed = [], {}
     try:
         for i in range(n):
             try:
                 row = render_sample(name, i, cfg, stage, seed)
                 row["x"], row["x_mask"] = enc.encode(row["params"])
-                rows.append(row)
-                print(f"{name} sample {i + 1}/{n}: {row['seconds']:.1f}s", flush=True)
-            except Exception as e:  # noqa: BLE001 -- keep the shard going; report at the end
+                lines = write_sample(row, gen_dir / sample_id(seed, i), info)
+            except Exception as e:  # noqa: BLE001 -- keep the task going; report at the end
                 failed[i] = f"{type(e).__name__}: {e}"
                 print(f"FAILED {name} sample {i}: {failed[i]}", flush=True)
+                continue
+            with open(manifest, "a") as f:
+                f.write("".join(line + "\n" for line in lines))
+            done.append(sample_id(seed, i))
+            print(f"{name} sample {i + 1}/{n}: {row['seconds']:.1f}s", flush=True)
     finally:
         if own_stage:
             stage.close()
-    if not rows:
-        return {"path": None, "done": [], "failed": failed}
-
-    meta = {
-        "generator": name,
-        "encoding": enc.fingerprint,
-        "dim": enc.dim,
-        "render": {**asdict(cfg), "device": stage.device},
-        "seed": seed,
-        "seconds": round(sum(r["seconds"] for r in rows), 2),
-    }
-    arrays = {k: np.stack([np.asarray(r[k]) for r in rows]) for k in SHARD_KEYS}
-    text = {
-        "params": np.array([json.dumps(r["params"], default=_json_default) for r in rows]),
-        "lighting": np.array([json.dumps(r["lighting"]) for r in rows]),
-        "meta": np.array(json.dumps(meta)),
-    }
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp.npz")
-    np.savez_compressed(tmp, **arrays, **text)
-    tmp.rename(path)
-    return {"path": path, "done": [r["index"] for r in rows], "failed": failed}
+    return {"manifest": manifest, "done": done, "failed": failed}
 
 
 def _json_default(o):
@@ -488,23 +544,70 @@ def _json_default(o):
     raise TypeError(f"not JSON serializable: {type(o).__name__}")
 
 
-# ------------------------------------------------------------------ reading (no bpy)
+# ------------------------------------------------------------------ index and reading (no bpy)
 
 
-def read_shard(path, check_encoding: bool = True) -> dict:
-    """All arrays of a shard (``SHARD_KEYS``, stacked over its n samples), plus
-    ``params`` / ``lighting`` (lists of dicts), ``mask`` [n, V, H, W] (depth > 0) and
-    ``meta``.
+def build_index(out_root) -> dict:
+    """Write the list files and params_dict.txt of every generator folder from its task
+    manifests, and generators.json at the root. Safe to re-run (e.g. after more tasks).
 
-    With ``check_encoding``, raises if the shard's ``x`` was encoded with a different
-    schema / layout than the current one (re-encode it from ``params``)."""
-    with np.load(path) as z:
-        out = {k: z[k] for k in SHARD_KEYS}
-        meta = json.loads(str(z["meta"]))
-        out["params"] = [json.loads(str(s)) for s in z["params"]]
-        out["lighting"] = [json.loads(str(s)) for s in z["lighting"]]
-    out["meta"] = meta
-    out["mask"] = out["depth"] > 0
+    generators.json covers every known generator in a fixed order (existing order kept,
+    new generators appended), so a shared model's generator ids and slot offsets stay
+    valid as data is added. Returns its contents."""
+    from real2proc.inverse.encoding import ParamEncoding
+    from real2proc.procgen.schema import SCHEMAS
+
+    out = Path(out_root)
+    gfile = out / "generators.json"
+    order = (
+        [g["name"] for g in json.loads(gfile.read_text())["generators"]] if gfile.exists() else []
+    )
+    order += [g for g in sorted(SCHEMAS) if g not in order]
+
+    entries, offset = [], 0
+    for gid, name in enumerate(order):
+        enc = ParamEncoding(SCHEMAS[name])
+        entry = {"name": name, "id": gid, "dim": enc.dim, "offset": offset}
+        entry["encoding"] = enc.fingerprint
+        offset += enc.dim
+        gen_dir = out / name
+        if (gen_dir / "manifests").is_dir():
+            params_dict = {
+                "generator": name,
+                "encoding": enc.fingerprint,
+                "dim": enc.dim,
+                "slots": [[s.name, s.kind, s.start, s.stop] for s in enc.slots],
+                "schema": SCHEMAS[name].to_dict(),
+            }
+            (gen_dir / "params_dict.txt").write_text(json.dumps(params_dict, default=str))
+            for split in SPLITS:
+                lines = sorted(
+                    line
+                    for m in (gen_dir / "manifests").glob(f"{split}_*.txt")
+                    for line in m.read_text().splitlines()
+                    if line
+                )
+                (gen_dir / LIST_FILES[split]).write_text("".join(f"{x}\n" for x in lines))
+                entry[split] = len({x.split("/")[0] for x in lines})
+        entries.append(entry)
+    index = {"generators": entries, "total_dim": offset}
+    gfile.parent.mkdir(parents=True, exist_ok=True)
+    gfile.write_text(json.dumps(index, indent=1))
+    return index
+
+
+def read_sample(sample_dir, check_encoding: bool = True) -> dict:
+    """One sample folder: ``rgba`` [V, H, W, 4] uint8, ``depth`` [V, H, W] float32
+    metres (0 = background), ``mask`` (depth > 0), ``K`` [V, 3, 3], ``c2w`` [V, 4, 4]
+    (OpenCV axes), ``bbox`` [2, 3], ``x`` / ``x_mask`` [D] float32, ``params`` and the
+    rest of sample.json.
+
+    With ``check_encoding``, raises if x was encoded with a different schema / layout
+    than the current one (re-encode it from params)."""
+    from PIL import Image
+
+    d = Path(sample_dir)
+    meta = json.loads((d / "sample.json").read_text())
     if check_encoding:
         from real2proc.inverse.encoding import ParamEncoding
         from real2proc.procgen.schema import SCHEMAS
@@ -512,7 +615,22 @@ def read_shard(path, check_encoding: bool = True) -> dict:
         current = ParamEncoding(SCHEMAS[meta["generator"]]).fingerprint
         if meta["encoding"] != current:
             raise ValueError(
-                f"{path}: encoded with {meta['encoding']}, current encoding is {current}; "
-                "re-encode x / x_mask from params"
+                f"{d}: encoded with {meta['encoding']}, current encoding is {current}; "
+                "re-encode x / x_mask from params.txt"
             )
+    views = sorted(p for p in d.glob(f"{d.name}_*.png") if not p.stem.endswith("_depth"))
+    rgba = np.stack([np.asarray(Image.open(p).convert("RGBA")) for p in views])
+    depth = (
+        np.stack(
+            [
+                np.asarray(Image.open(p.with_name(f"{p.stem}_depth.png")), dtype=np.float32)
+                for p in views
+            ]
+        )
+        / DEPTH_SCALE
+    )
+    out = {**meta, "rgba": rgba, "depth": depth, "mask": depth > 0}
+    out["params"] = json.loads((d / "params.txt").read_text())
+    for k in ("K", "c2w", "bbox", "x", "x_mask"):
+        out[k] = np.asarray(meta[k], dtype=np.float32)
     return out

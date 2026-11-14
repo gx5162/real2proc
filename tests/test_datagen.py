@@ -70,92 +70,119 @@ NAMES = ("cabinet", "drawer")  # cabinet: geometry nodes read hidden helper obje
 
 
 @pytest.fixture(scope="module")
-def shards(tmp_path_factory):
+def dataset(tmp_path_factory):
     pytest.importorskip("bpy")
-    from real2proc.synth.objects.datagen import generate_shard
+    from real2proc.synth.objects.datagen import build_index, generate_samples
 
     out = tmp_path_factory.mktemp("objects")
-    paths = {}
     for name in NAMES:
-        res = generate_shard(name, 3, 7, out, CFG)
-        assert res["done"] == [0, 1, 2] and res["failed"] == {}
-        assert res["path"].name == "shard_7.npz"
-        paths[name] = res["path"]
-    return out, paths
+        res = generate_samples(name, 3, 7, out, "train", CFG)
+        assert res["done"] == ["7_000", "7_001", "7_002"] and res["failed"] == {}
+    assert generate_samples("drawer", 1, 8, out, "test", CFG)["done"] == ["8_000"]
+    return out, build_index(out)
 
 
 @pytest.mark.parametrize("name", NAMES)
-def test_shard_contents(shards, name):
+def test_sample_contents(dataset, name):
     from real2proc.inverse.encoding import ParamEncoding
     from real2proc.procgen.schema import SCHEMAS
-    from real2proc.synth.objects.datagen import read_shard
+    from real2proc.synth.objects.datagen import read_sample
 
-    s = read_shard(shards[1][name])
     enc = ParamEncoding(SCHEMAS[name])
-    n, V, R = 3, CFG.n_views, CFG.resolution
-    assert s["meta"]["generator"] == name and s["meta"]["dim"] == enc.dim
-    assert s["meta"]["seed"] == 7
-    assert s["x"].shape == s["x_mask"].shape == (n, enc.dim) and s["x"].dtype == np.float32
-    assert s["rgba"].shape == (n, V, R, R, 4) and s["rgba"].dtype == np.uint8
-    assert s["depth"].shape == s["mask"].shape == (n, V, R, R)
-    assert s["K"].shape == (n, V, 3, 3) and s["c2w"].shape == (n, V, 4, 4)
-    assert list(s["index"]) == [0, 1, 2] and len(set(s["seed"])) == n
+    V, R = CFG.n_views, CFG.resolution
+    seeds = set()
+    for i in range(3):
+        s = read_sample(dataset[0] / name / f"7_00{i}")
+        assert s["generator"] == name and s["split"] == "train" and s["index"] == i
+        seeds.add(s["seed"])
+        assert s["x"].shape == s["x_mask"].shape == (enc.dim,)
+        assert s["rgba"].shape == (V, R, R, 4) and s["rgba"].dtype == np.uint8
+        assert s["depth"].shape == s["mask"].shape == (V, R, R)
+        assert s["K"].shape == (V, 3, 3) and s["c2w"].shape == (V, 4, 4)
 
-    for j in range(n):
-        SCHEMAS[name].validate(s["params"][j])  # JSON round trip keeps params valid
-        x, m = enc.encode(s["params"][j])  # x is the encoding of the stored params
-        np.testing.assert_array_equal(s["x"][j], x)
-        np.testing.assert_array_equal(s["x_mask"][j], m)
+        SCHEMAS[name].validate(s["params"])  # JSON round trip keeps params valid
+        x, m = enc.encode(s["params"])  # x is the encoding of the stored params
+        np.testing.assert_array_equal(s["x"], x)
+        np.testing.assert_array_equal(s["x_mask"], m)
 
-        lo, hi = s["bbox"][j]
+        lo, hi = s["bbox"]
         for v in range(V):
-            mask, alpha = s["mask"][j, v], s["rgba"][j, v, ..., 3] > 127
+            mask, alpha = s["mask"][v], s["rgba"][v, ..., 3] > 127
             assert mask.mean() > 0.02  # the object is in view
             # every opaque pixel has depth (glass may be see-through in alpha but has depth)
             assert (alpha & ~mask).sum() <= 0.01 * alpha.sum()
             # depth is along the camera axis: back-projected pixels lie on the object
             ys, xs = np.nonzero(mask)
-            z = s["depth"][j, v][ys, xs].astype(np.float64)
-            K, c2w = s["K"][j, v], s["c2w"][j, v]
+            z = s["depth"][v][ys, xs].astype(np.float64)
+            K, c2w = s["K"][v], s["c2w"][v]
             pc = np.stack(
                 [(xs + 0.5 - K[0, 2]) / K[0, 0] * z, (ys + 0.5 - K[1, 2]) / K[1, 1] * z, z], 1
             )
             pw = pc @ c2w[:3, :3].T + c2w[:3, 3]
             outside = np.maximum(lo - pw, 0) + np.maximum(pw - hi, 0)
             assert np.percentile(np.linalg.norm(outside, axis=1), 99) < 0.02
+    assert len(seeds) == 3
 
 
-def test_params_rebuild_the_rendered_asset(shards):
+def test_params_rebuild_the_rendered_asset(dataset):
     from real2proc.procgen.build import build_asset, face_vertices
-    from real2proc.synth.objects.datagen import read_shard
+    from real2proc.synth.objects.datagen import read_sample
     from tests.test_procgen import _delete
 
-    s = read_shard(shards[1]["drawer"])
-    obj = build_asset("drawer", s["params"][0], seed=int(s["seed"][0]))
+    s = read_sample(dataset[0] / "drawer" / "7_000")
+    obj = build_asset("drawer", s["params"], seed=int(s["seed"]))
     co, _ = face_vertices(obj)
     _delete(obj)
-    np.testing.assert_allclose([co.min(0), co.max(0)], s["bbox"][0], atol=1e-5)
+    np.testing.assert_allclose([co.min(0), co.max(0)], s["bbox"], atol=1e-5)
 
 
-def test_shard_seeds(shards):
-    from real2proc.synth.objects.datagen import generate_shard, read_shard
+def test_index_in_dipcg_layout(dataset):
+    from real2proc.procgen.schema import SCHEMAS
+    from real2proc.synth.objects.datagen import build_index
 
-    out, paths = shards
-    assert not list(out.glob("*/*.tmp*"))
-    with pytest.raises(FileExistsError):  # a seed is used once
-        generate_shard("drawer", 3, 7, out, CFG)
-    other = read_shard(generate_shard("drawer", 1, 8, out, CFG)["path"])
-    assert other["seed"][0] not in read_shard(paths["drawer"])["seed"]
+    out, index = dataset
+    gens = {g["name"]: g for g in index["generators"]}
+    assert set(gens) == set(SCHEMAS)  # every generator has an id, data or not
+    assert [g["id"] for g in index["generators"]] == list(range(len(SCHEMAS)))
+    offsets = [g["offset"] for g in index["generators"]]
+    assert offsets == list(np.cumsum([0] + [g["dim"] for g in index["generators"]])[:-1])
+    assert (gens["cabinet"]["train"], gens["cabinet"]["test"]) == (3, 0)
+    assert (gens["drawer"]["train"], gens["drawer"]["test"]) == (3, 1)
+
+    train = (out / "drawer" / "train_list_mv.txt").read_text().split()
+    test = (out / "drawer" / "test_list_mv.txt").read_text().split()
+    assert len(train) == 3 * CFG.n_views and test == ["8_000/8_000_00.png", "8_000/8_000_01.png"]
+    for line in train + test:  # DI-PCG's ImageParamsDataset: id = line.split("/")[0]
+        assert (out / "drawer" / line).exists()
+        assert (out / "drawer" / line.split("/")[0] / "params.txt").exists()
+    params_dict = json.loads((out / "drawer" / "params_dict.txt").read_text())
+    assert params_dict["dim"] == gens["drawer"]["dim"]
+    assert not list(out.glob("*/.*.tmp"))
+
+    # ids are kept when the index is rebuilt, also if generators.json lists another order
+    data = json.loads((out / "generators.json").read_text())
+    data["generators"].reverse()
+    (out / "generators.json").write_text(json.dumps(data))
+    again = build_index(out)
+    assert [g["name"] for g in again["generators"]] == [g["name"] for g in data["generators"]]
 
 
-def test_stale_encoding_is_rejected(shards, tmp_path):
-    from real2proc.synth.objects.datagen import read_shard
+def test_seed_is_used_once(dataset):
+    from real2proc.synth.objects.datagen import generate_samples
 
-    with np.load(shards[1]["drawer"]) as z:
-        data = dict(z)
-    meta = json.loads(str(data["meta"]))
-    data["meta"] = np.array(json.dumps({**meta, "encoding": "0" * 16}))
-    np.savez(tmp_path / "stale.npz", **data)
+    with pytest.raises(FileExistsError):
+        generate_samples("drawer", 1, 7, dataset[0], "test", CFG)
+
+
+def test_stale_encoding_is_rejected(dataset, tmp_path):
+    import shutil
+
+    from real2proc.synth.objects.datagen import read_sample
+
+    d = tmp_path / "7_000"
+    shutil.copytree(dataset[0] / "drawer" / "7_000", d)
+    meta = json.loads((d / "sample.json").read_text())
+    (d / "sample.json").write_text(json.dumps({**meta, "encoding": "0" * 16}))
     with pytest.raises(ValueError, match="re-encode"):
-        read_shard(tmp_path / "stale.npz")
-    read_shard(tmp_path / "stale.npz", check_encoding=False)
+        read_sample(d)
+    read_sample(d, check_encoding=False)
