@@ -16,8 +16,8 @@ import torch
 import torch.nn as nn
 import numpy as np
 import math
+import torch.nn.functional as F  # real2proc: replaces xformers (SDPA, no extra dependency)
 from timm.models.vision_transformer import PatchEmbed, Attention, Mlp
-import xformers.ops
 
 
 
@@ -115,17 +115,17 @@ class MultiHeadCrossAttention(nn.Module):
         self.proj_drop = nn.Dropout(proj_drop)
 
     def forward(self, x, cond, mask=None):
-        # query: img tokens; key/value: condition; mask: if padding tokens
+        # real2proc: batched SDPA instead of xformers' block-diagonal attention over a
+        # flattened batch; same result when every sample has the same number of
+        # condition tokens (cond: [B, M, C]). mask is unused.
         B, N, C = x.shape
 
-        q = self.q_linear(x).view(1, -1, self.num_heads, self.head_dim)
-        kv = self.kv_linear(cond).view(1, -1, 2, self.num_heads, self.head_dim)
-        k, v = kv.unbind(2)
-        attn_bias = None
-        if mask is not None:
-            attn_bias = xformers.ops.fmha.BlockDiagonalMask.from_seqlens([N] * B, mask)
-        x = xformers.ops.memory_efficient_attention(q, k, v, p=self.attn_drop.p, attn_bias=attn_bias)
-        x = x.view(B, -1, C)
+        q = self.q_linear(x).view(B, N, self.num_heads, self.head_dim).transpose(1, 2)
+        kv = self.kv_linear(cond).view(B, -1, 2, self.num_heads, self.head_dim)
+        k, v = (z.transpose(1, 2) for z in kv.unbind(2))
+        drop = self.attn_drop.p if self.training else 0.0
+        x = F.scaled_dot_product_attention(q, k, v, dropout_p=drop)
+        x = x.transpose(1, 2).reshape(B, N, C)
         x = self.proj(x)
         x = self.proj_drop(x)
 
@@ -196,8 +196,18 @@ class DiT(nn.Module):
         mlp_ratio=4.0,
         condition_channels=768,
         learn_sigma=True,
+        generator_dims=None,
     ):
         super().__init__()
+        # real2proc: one model for several generators. generator_dims[g] = encoded
+        # length of generator g (generators.json order). Each batch holds one generator
+        # (forward(..., generator=g)); its T tokens get the shared sin-cos position
+        # code [:T] plus a learned embedding per (generator, slot), and the generator
+        # embedding is added to the timestep conditioning. generator_dims=None is the
+        # original single-generator model.
+        self.generator_dims = None if generator_dims is None else list(generator_dims)
+        if self.generator_dims is not None:
+            input_size = max(self.generator_dims)
         self.learn_sigma = learn_sigma
         self.input_size = input_size
         self.in_channels = in_channels
@@ -219,6 +229,11 @@ class DiT(nn.Module):
             DiTBlock(hidden_size, num_heads, mlp_ratio=mlp_ratio) for _ in range(depth)
         ])
         self.final_layer = FinalLayer(hidden_size, self.out_channels)
+        if self.generator_dims is not None:  # real2proc
+            dims = torch.tensor(self.generator_dims)
+            self.register_buffer("slot_offsets", torch.cumsum(dims, 0) - dims, persistent=False)
+            self.generator_embed = nn.Embedding(len(dims), hidden_size)
+            self.slot_embed = nn.Embedding(int(dims.sum()), hidden_size)
         self.initialize_weights()
 
     def initialize_weights(self):
@@ -247,6 +262,10 @@ class DiT(nn.Module):
         nn.init.normal_(self.t_embedder.mlp[0].weight, std=0.02)
         nn.init.normal_(self.t_embedder.mlp[2].weight, std=0.02)
 
+        if self.generator_dims is not None:  # real2proc
+            nn.init.normal_(self.generator_embed.weight, std=0.02)
+            nn.init.normal_(self.slot_embed.weight, std=0.02)
+
         # Zero-out adaLN modulation layers in DiT blocks:
         for block in self.blocks:
             nn.init.constant_(block.cross_attn.proj.weight, 0)
@@ -262,24 +281,35 @@ class DiT(nn.Module):
             return outputs
         return ckpt_forward
 
-    def forward(self, x, t, y):
+    def forward(self, x, t, y, generator=None):
         """
         Forward pass of DiT.
         x: (N, 1, T) tensor of PCG params
         t: (N,) tensor of diffusion timesteps
         y: (N, 1, C) or (N, M, C) tensor of condition image features
+        generator: (N,) generator ids (real2proc; required iff generator_dims is set)
         """
+        T = x.shape[-1]
         x = x.permute(0, 2, 1)
-        x = self.x_embedder(x) + self.pos_embed  # (N, T, D), where T is the input token number (params number)
+        x = self.x_embedder(x) + self.pos_embed[:, :T]  # (N, T, D); real2proc: [:T]
         t = self.t_embedder(t)                   # (N, D)
+        if self.generator_dims is not None:  # real2proc
+            if generator is None:
+                raise ValueError("generator ids are required for a multi-generator DiT")
+            dims = torch.tensor(self.generator_dims, device=x.device)[generator]
+            if not (dims == T).all():
+                raise ValueError(f"param length {T} does not match generators {generator.tolist()}")
+            slots = self.slot_offsets[generator][:, None] + torch.arange(T, device=x.device)
+            x = x + self.slot_embed(slots)
+            t = t + self.generator_embed(generator)
         t0 = self.t_block(t)
         y = self.y_embedder(y)                   # (N, M, D)
 
-        # mask for batch cross-attention
-        y_lens = [y.shape[1]] * y.shape[0]
-        y = y.view(1, -1, x.shape[-1])
+        # real2proc: y stays (N, M, D); cross-attention is batched (no y_lens)
         for block in self.blocks:
-            x = torch.utils.checkpoint.checkpoint(self.ckpt_wrapper(block), x, y, t0, y_lens)       # (N, T, D)
+            x = torch.utils.checkpoint.checkpoint(
+                self.ckpt_wrapper(block), x, y, t0, None, use_reentrant=False
+            )       # (N, T, D)
         x = self.final_layer(x, t)                # (N, T, out_channels)
         return x.permute(0, 2, 1)
 

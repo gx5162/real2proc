@@ -15,9 +15,27 @@ CVPR 2025):
 | `utils/dinov2.py` | `core/utils/dinov2.py` (DINOv2 image features) |
 | `utils/train_utils.py` | `core/utils/train_utils.py` (EMA, logging, checkpoint loading) |
 
-Each copied file starts with a two-line header naming its upstream path; everything
-below that header is the upstream file unchanged. Keep it that way: put
-real2proc-specific code outside this folder, and mark any edit made here.
+Each copied file starts with a two-line header naming its upstream path; below it,
+the upstream file is unchanged except for the edits listed here, each marked
+`# real2proc` in the code. Put other real2proc-specific code outside this folder.
+
+## real2proc modifications
+
+- `models.py`
+  - `MultiHeadCrossAttention`: `torch.nn.functional.scaled_dot_product_attention`
+    on batched `[B, M, C]` conditions instead of xformers' block-diagonal attention
+    over a flattened batch (same result; drops the xformers dependency).
+  - `DiT(generator_dims=...)`: one model for several generators. `input_size` becomes
+    the longest generator; the fixed sin-cos `pos_embed` is sliced to the batch's
+    length `T`; new learned `generator_embed` (added to the timestep conditioning) and
+    `slot_embed` (one row per (generator, slot), offset by `slot_offsets`).
+    `forward(x, t, y, generator=None)`; each batch holds one generator.
+    `generator_dims=None` keeps the original single-generator model.
+  - `DiT.forward`: the condition stays `[B, M, C]` (no `y_lens`), and the block
+    checkpointing passes `use_reentrant=False`.
+- `diffusion/gaussian_diffusion.py`: `mean_flat(tensor, mask=None)`, and a `loss_mask`
+  argument to `training_losses` / `_vb_terms_bpd`, so the MSE and VB terms average only
+  over slots where the encoding's `x_mask` is 1 (padding / unreached params are 0).
 
 ## License
 
@@ -38,7 +56,8 @@ Not copied: data preparation (`scripts/prepare_data.py`, `core/dataset.py`,
 scripts (`scripts/train_diffusion.py`, `scripts/sample_diffusion.py`), and the demo.
 real2proc provides its own data pipeline (`procgen`, `synth/objects`).
 
-## Dependencies (not yet in `envs/real2proc.yml`)
+## Dependencies
 
-`torch`, `torchvision`, `timm`, `xformers` (memory-efficient attention in
-`models.py`), `Pillow`; `utils/dinov2.py` loads DINOv2 via `torch.hub`.
+`torch`, `torchvision`, `timm`, `tqdm`, `Pillow` (pyproject extra `ml`; install torch
+from the CUDA 12.8 index first, see README). `utils/dinov2.py` and
+`scripts/train_inverse.py` load DINOv2 via `torch.hub`.

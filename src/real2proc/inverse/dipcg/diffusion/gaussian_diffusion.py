@@ -16,11 +16,17 @@ import enum
 from .diffusion_utils import discretized_gaussian_log_likelihood, normal_kl
 
 
-def mean_flat(tensor):
+def mean_flat(tensor, mask=None):
     """
     Take the mean over all non-batch dimensions.
+    real2proc: with ``mask`` (broadcastable to ``tensor``, 1 = counts), the mean over
+    the masked entries only.
     """
-    return tensor.mean(dim=list(range(1, len(tensor.shape))))
+    dims = list(range(1, len(tensor.shape)))
+    if mask is None:
+        return tensor.mean(dim=dims)
+    mask = mask.expand_as(tensor).to(tensor.dtype)
+    return (tensor * mask).sum(dim=dims) / mask.sum(dim=dims).clamp(min=1)
 
 
 class ModelMeanType(enum.Enum):
@@ -683,7 +689,7 @@ class GaussianDiffusion:
                 img = out["sample"]
 
     def _vb_terms_bpd(
-            self, model, x_start, x_t, t, clip_denoised=True, model_kwargs=None
+            self, model, x_start, x_t, t, clip_denoised=True, model_kwargs=None, loss_mask=None
     ):
         """
         Get a term for the variational lower-bound.
@@ -702,20 +708,20 @@ class GaussianDiffusion:
         kl = normal_kl(
             true_mean, true_log_variance_clipped, out["mean"], out["log_variance"]
         )
-        kl = mean_flat(kl) / np.log(2.0)
+        kl = mean_flat(kl, loss_mask) / np.log(2.0)  # real2proc: loss_mask
 
         decoder_nll = -discretized_gaussian_log_likelihood(
             x_start, means=out["mean"], log_scales=0.5 * out["log_variance"]
         )
         assert decoder_nll.shape == x_start.shape
-        decoder_nll = mean_flat(decoder_nll) / np.log(2.0)
+        decoder_nll = mean_flat(decoder_nll, loss_mask) / np.log(2.0)  # real2proc: loss_mask
 
         # At the first timestep return the decoder NLL,
         # otherwise return KL(q(x_{t-1}|x_t,x_0) || p(x_{t-1}|x_t))
         output = th.where((t == 0), decoder_nll, kl)
         return {"output": output, "pred_xstart": out["pred_xstart"]}
 
-    def training_losses(self, model, x_start, t, model_kwargs=None, noise=None):
+    def training_losses(self, model, x_start, t, model_kwargs=None, noise=None, loss_mask=None):
         """
         Compute training losses for a single timestep.
         :param model: the model to evaluate loss on.
@@ -724,6 +730,8 @@ class GaussianDiffusion:
         :param model_kwargs: if not None, a dict of extra keyword arguments to
             pass to the model. This can be used for conditioning.
         :param noise: if specified, the specific Gaussian noise to try to remove.
+        :param loss_mask: real2proc: if specified, a tensor shaped like x_start, 1 where
+                          an entry counts in the loss (padding / unused slots are 0).
         :return: a dict with the key "loss" containing a tensor of shape [N].
                  Some mean or variance settings may also have other keys.
         """
@@ -743,6 +751,7 @@ class GaussianDiffusion:
                 t=t,
                 clip_denoised=False,
                 model_kwargs=model_kwargs,
+                loss_mask=loss_mask,  # real2proc
             )["output"]
             if self.loss_type == LossType.RESCALED_KL:
                 terms["loss"] *= self.num_timesteps
@@ -765,6 +774,7 @@ class GaussianDiffusion:
                     x_t=x_t,
                     t=t,
                     clip_denoised=False,
+                    loss_mask=loss_mask,  # real2proc
                 )["output"]
                 if self.loss_type == LossType.RESCALED_MSE:
                     # Divide by 1000 for equivalence with initial implementation.
@@ -779,7 +789,7 @@ class GaussianDiffusion:
                 ModelMeanType.EPSILON: noise,
             }[self.model_mean_type]
             assert model_output.shape == target.shape == x_start.shape
-            terms["mse"] = mean_flat((target - model_output) ** 2)
+            terms["mse"] = mean_flat((target - model_output) ** 2, loss_mask)  # real2proc: loss_mask
             if "vb" in terms:
                 terms["loss"] = terms["mse"] + terms["vb"]
             else:

@@ -5,8 +5,9 @@ __pycache__/
 .ruff_cache/
 
 # Data and run outputs
-data/
+/data/
 outputs/
+logs/
 slurm_logs/
 
 # Model checkpoints and large artifacts

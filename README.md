@@ -83,7 +83,21 @@ scripts/slurm/gen_data.sh /n/fs/<share>/real2proc/data/synth/objects 1000 \
 About 0.9 MB per sample at 256 px. See `src/real2proc/synth/objects/datagen.py` for the
 layout and randomization.
 
+### Inverse model (C1)
+
+```bash
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+pip install -e ".[dev,ml]"
+
+# shared DiT over several generators; DINOv2 is downloaded via torch.hub on first use
+python scripts/train_inverse.py data/synth/objects --generators box cabinet door \
+    --steps 6000 --ema-decay 0.999 --out logs/c1_small
+```
+
+The model is DI-PCG's DiT with marked real2proc edits (one model for all generators,
+masked loss); see `src/real2proc/inverse/dipcg/NOTICE.md`.
+
 ### Not yet covered
 
-The learned components (VGGT-Ω, SAM 3, DINO, PyTorch) are not installed yet; this
-section will be extended when those modules are added.
+VGGT-Ω and SAM 3 are not installed yet; this section will be extended when those
+modules are added.

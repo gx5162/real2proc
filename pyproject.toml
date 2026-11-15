@@ -19,6 +19,9 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff"]
+# inverse model (inverse/dipcg, inverse/data, scripts/train_inverse.py). Install torch
+# from the CUDA 12.8 index first (RTX 50xx needs cu128), see README.
+ml = ["torch", "torchvision", "timm", "tqdm"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
