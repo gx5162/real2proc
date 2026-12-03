@@ -87,6 +87,18 @@ def test_replay_reproduces_and_ignores_seed(gen):
         assert not log2.unused()
 
 
+def test_replay_advances_the_rng_like_the_recording(gen):
+    """Draws made after a replayed build by other files (material shaders) match the
+    recorded build's under the same seed."""
+    for seed in range(5):
+        _, log = _record(gen, seed)
+        after_record = np.random.uniform(size=4)  # not from gen's file: passes through
+        np.random.seed(seed)
+        with intercept(gen, "replay", log.as_values()):
+            gen.sample()
+        np.testing.assert_array_equal(np.random.uniform(size=4), after_record)
+
+
 def test_draw_kinds_and_bounds(gen):
     _, log = _record(gen, 0)
     by_fn = {}

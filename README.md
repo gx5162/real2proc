@@ -89,7 +89,7 @@ layout and randomization.
 pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
 pip install -e ".[dev,ml]"
 
-# shared DiT over several generators; DINOv2 is downloaded via torch.hub on first use
+# shared DiT over several generators; needs the DINOv2 weights (see Model checkpoints)
 python scripts/train_inverse.py data/synth/objects --generators box cabinet door \
     --steps 6000 --ema-decay 0.999 --out logs/c1_small
 ```
@@ -97,7 +97,69 @@ python scripts/train_inverse.py data/synth/objects --generators box cabinet door
 The model is DI-PCG's DiT with marked real2proc edits (one model for all generators,
 masked loss); see `src/real2proc/inverse/dipcg/NOTICE.md`.
 
+### Model checkpoints
+
+Downloaded weights go under `data/checkpoints/`. `/data/` and `*.pt` are git-ignored,
+so checkpoints are never committed.
+
+| Model | Used by | How it is obtained | Location |
+|---|---|---|---|
+| VGGT-1B | geometry (A) | manual download | `data/checkpoints/vggt/model.pt` |
+| SAM 3 | instances (B) | automatic on first use, gated | Hugging Face cache (`$HF_HOME`) |
+| DINOv2 ViT-B/14 | inverse model (C1) | manual download | `data/checkpoints/dinov2/dinov2_vitb14_pretrain.pth` |
+
+**VGGT-1B** (5 GB, no access request needed; CC-BY-NC-4.0, non-commercial):
+
+```bash
+pip install -U huggingface_hub
+hf download facebook/VGGT-1B model.pt --local-dir data/checkpoints/vggt
+```
+
+**DINOv2 ViT-B/14** (330 MB, Apache 2.0). Its code is the pinned submodule
+`third_party/dinov2`, so it loads with no network access:
+
+```bash
+mkdir -p data/checkpoints/dinov2
+wget -P data/checkpoints/dinov2 https://dl.fbaipublicfiles.com/dinov2/dinov2_vitb14/dinov2_vitb14_pretrain.pth
+```
+
+**SAM 3** is gated: request access once on [facebook/sam3](https://huggingface.co/facebook/sam3),
+then log in with `hf auth login` (paste a read token from
+https://huggingface.co/settings/tokens). `transformers` fetches it the first time
+`facebook/sam3` is loaded. To fetch it in advance, for example before running on cluster
+nodes without internet:
+
+```bash
+hf download facebook/sam3
+```
+
+**Clusters.** VGGT and DINOv2 load from `data/checkpoints/`, so compute nodes need no
+internet. SAM 3 goes to the Hugging Face cache (`~/.cache` by default): point it at
+shared storage and fill it once on a node with internet:
+
+```bash
+export HF_HOME=/n/fs/<share>/cache/huggingface
+hf download facebook/sam3
+```
+
+### Geometry (A): cameras and depth from video
+
+VGGT is vendored as a submodule at `third_party/vggt` (cloned by step 1). With torch
+installed (see "Inverse model" above) and the VGGT-1B checkpoint downloaded:
+
+```bash
+pip install -e third_party/vggt
+
+python scripts/run_geometry.py video.mp4 -o outputs/scenes/kitchen --ply
+```
+
+This picks 48 evenly spaced keyframes and writes `frames/<id>.png` (at the model's
+resolution, 518 px wide), `geometry.npz` (cameras, depth, confidence; format and
+conventions in `src/real2proc/io/geometry.py`) and `points.ply` (fused point cloud, for
+checking in MeshLab). Defaults are in `configs/geometry.yaml`. Depth and translations
+are in VGGT's arbitrary units; metric scale and gravity are not estimated yet.
+
 ### Not yet covered
 
-VGGT-Ω and SAM 3 are not installed yet; this section will be extended when those
-modules are added.
+SAM 3 (instances) is not integrated yet; its install steps will be added with that
+module.

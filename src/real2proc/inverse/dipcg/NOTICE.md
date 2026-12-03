@@ -36,6 +36,8 @@ the upstream file is unchanged except for the edits listed here, each marked
 - `diffusion/gaussian_diffusion.py`: `mean_flat(tensor, mask=None)`, and a `loss_mask`
   argument to `training_losses` / `_vb_terms_bpd`, so the MSE and VB terms average only
   over slots where the encoding's `x_mask` is 1 (padding / unreached params are 0).
+- `utils/dinov2.py`: `Dinov2Model` loads DINOv2 through `real2proc.inverse.dino`
+  (pinned local code + local weights, no network) instead of `torch.hub` from GitHub.
 
 ## License
 
@@ -60,4 +62,5 @@ real2proc provides its own data pipeline (`procgen`, `synth/objects`).
 
 `torch`, `torchvision`, `timm`, `tqdm`, `Pillow` (pyproject extra `ml`; install torch
 from the CUDA 12.8 index first, see README). `utils/dinov2.py` and
-`scripts/train_inverse.py` load DINOv2 via `torch.hub`.
+`scripts/train_inverse.py` load DINOv2 offline through `real2proc.inverse.dino`
+(code from the `third_party/dinov2` submodule, weights from `data/checkpoints/dinov2/`).

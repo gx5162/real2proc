@@ -109,6 +109,46 @@ def test_build_matches_native(name):
         _delete(obj)
 
 
+def _material_values(before) -> np.ndarray:
+    """Node input values of the materials created since ``before`` (a set of materials)."""
+    import bpy
+
+    vals = []
+    for m in sorted((m for m in bpy.data.materials if m not in before), key=lambda m: m.name):
+        for n in sorted(m.node_tree.nodes if m.node_tree else [], key=lambda n: n.name):
+            for i in n.inputs:
+                v = getattr(i, "default_value", None)
+                if isinstance(v, (int, float)):
+                    vals.append(float(v))
+                elif v is not None and not isinstance(v, str):
+                    try:
+                        vals += [float(x) for x in v]
+                    except TypeError:
+                        pass  # object / image references
+    return np.array(vals)
+
+
+@pytest.mark.parametrize("name", ["box", "cabinet", "door"])
+def test_params_and_seed_reproduce_materials(name):
+    """build(params, seed) gives the native build's materials: replayed draws still
+    advance the RNG, so material shaders drawing after them see the same stream."""
+    import bpy
+
+    gen = GENERATORS[name]
+    seed = NATIVE_SEEDS[0]
+    before = set(bpy.data.materials)
+    native_obj, params = gen.native_build(seed)
+    native = _material_values(before)
+    _delete(native_obj)
+    before = set(bpy.data.materials)
+    obj = build_asset(name, params, seed=seed)
+    rebuilt = _material_values(before)
+    _delete(obj)
+    assert native.size > 0
+    assert native.shape == rebuilt.shape
+    np.testing.assert_allclose(native, rebuilt)
+
+
 def test_params_change_geometry():
     """Sanity: the builder is actually driven by params."""
     p = sample_params("drawer", 0)

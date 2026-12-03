@@ -19,8 +19,8 @@ simulation, robotics, and editing rather than only for viewing.
 RGB video
    │
    ▼
-[A] Geometry (frozen)            VGGT / VGGT-Ω
-   cameras, depth, point maps, metric scale, gravity
+[A] Geometry (frozen)            VGGT-1B
+   cameras, depth, point maps; metric scale + gravity estimated after
    │
    ▼
 [B] Instances (frozen)           SAM 3 (detect + segment + track, one model)
@@ -47,15 +47,20 @@ learning — for placement (D).**
 
 ## 2. Module details
 
-### A. Geometry — VGGT / VGGT-Ω (frozen)
+### A. Geometry — VGGT-1B (frozen)
 
 - Input: sampled video frames (target 30–60 keyframes; subsample by camera motion).
-- Output: intrinsics, extrinsics, per-frame depth, world point maps, confidence.
-- Prefer **VGGT-Ω** over the original VGGT: its register tokens provide metric scale
-  and gravity-direction estimates, which are needed to size furniture correctly and
-  find the floor. Fall back to VGGT + a scale prior (known object sizes) if needed.
-- Deliverable: `geometry.npz` per scene with cameras, depth, points, confidence,
-  gravity vector, metric scale factor.
+- Output: intrinsics, extrinsics, per-frame depth, confidence. World point maps are
+  back-projected from depth + cameras rather than taken from VGGT's point head.
+- Model: original **VGGT-1B** (`facebook/VGGT-1B`, not gated, CC-BY-NC-4.0). VGGT-Ω is
+  more accurate but its weights are gated by an automated review that rejected our
+  request, and neither model outputs metric scale or gravity, so it would not
+  remove the steps below.
+- Metric scale and gravity are estimated after VGGT (`geometry/scale.py`, not yet
+  written): gravity from the floor plane / dominant vertical direction, scale from
+  known-size priors (doors ~2 m, counters ~0.9 m).
+- Deliverable: `geometry.npz` per scene with cameras, depth, confidence, gravity
+  vector, metric scale factor (format: `real2proc.io.geometry`).
 
 ### B. Instances — detection + tracking (frozen)
 
@@ -216,7 +221,7 @@ full pipeline → compare against ground truth. Gives clean, stage-wise metrics:
 
 | Phase | Weeks | Deliverable |
 |---|---|---|
-| **0. Setup** | 1–2 | Infinigen Indoors + Infinigen-Sim running; VGGT-Ω and SAM 3 inference scripts; generator inventory with parameter schemas. |
+| **0. Setup** | 1–2 | Infinigen Indoors + Infinigen-Sim running; VGGT and SAM 3 inference scripts; generator inventory with parameter schemas. |
 | **1. Synthetic benchmark** | 2–4 | Rendering pipeline for scenes → videos with GT; evaluation harness with the metrics above. |
 | **2. Frozen front end (A+B)** | 4–6 | Instance aggregation producing crops + point clouds; stage A/B metrics on synthetic data. |
 | **3. Generative inverse model (C1) + placement (D)** | 6–13 | Diffusion parameter model trained on synthetic data; first end-to-end result on synthetic scenes; first scene exported with articulated assets. |
@@ -229,7 +234,7 @@ full pipeline → compare against ground truth. Gives clean, stage-wise metrics:
 
 | Risk | Mitigation |
 |---|---|
-| Scale ambiguity in geometry | Use VGGT-Ω metric-scale head; fall back to known-size priors (doors ~2 m, counters ~0.9 m). |
+| Scale ambiguity in geometry | VGGT has no metric scale; use known-size priors (doors ~2 m, counters ~0.9 m) and check scale error on the synthetic benchmark. |
 | Infinigen generators don't cover the object | Predict "no generator" and fall back to a generic box/retrieved mesh; report coverage explicitly. |
 | Parameter non-smoothness / multimodality | Diffusion instead of regression; evaluate on geometric fidelity, not raw parameter error. |
 | Sim-to-real appearance gap | Frozen DINO features, heavy domain randomization, geometry conditioning (point clouds transfer better than RGB). |
@@ -244,7 +249,7 @@ full pipeline → compare against ground truth. Gives clean, stage-wise metrics:
 src/real2proc/
   io/            # schemas + loaders for geometry.npz, instances.json, scene.json (no heavy deps)
   procgen/       # Infinigen generator registry, param schemas, build_asset()
-  geometry/      # VGGT-Ω wrappers, keyframe selection, scale/gravity
+  geometry/      # VGGT wrapper, keyframe selection, scale/gravity
   instances/     # SAM 3 detection / segmentation / tracking, aggregation
   inverse/
     data/        # dataset loaders for rendered training data
@@ -276,7 +281,7 @@ pins conflict with the ML stack, resolve the conflict in that env and record the
 
 ## 7. Key references
 
-- VGGT (CVPR 2025) and VGGT-Ω (CVPR 2026) — feed-forward geometry, metric scale, gravity.
+- VGGT (CVPR 2025) — feed-forward cameras and depth. VGGT-Ω (CVPR 2026) is its successor (weights gated; not used).
 - SAM 3 (Segment Anything with Concepts) — open-vocabulary detection, instance segmentation and video tracking in one model.
 - Infinigen Indoors (CVPR 2024), Infinigen-Sim / Infinigen-Articulated (2025) — generators and articulation export.
 - DI-PCG (CVPR 2025) — diffusion-based inverse procedural generation on Infinigen generators.

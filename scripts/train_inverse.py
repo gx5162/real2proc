@@ -26,6 +26,8 @@ from real2proc.inverse.data.objects import (
     ObjectViewsDataset,
     load_generators,
 )
+from real2proc.inverse.dino import DEFAULT_CHECKPOINT as DINO_CHECKPOINT
+from real2proc.inverse.dino import load_dinov2
 from real2proc.inverse.dipcg.diffusion import create_diffusion
 from real2proc.inverse.dipcg.models import DiT_models
 from real2proc.inverse.dipcg.utils.train_utils import requires_grad, update_ema
@@ -34,9 +36,8 @@ from real2proc.inverse.dipcg.utils.train_utils import requires_grad, update_ema
 class Dino:
     """Frozen DINOv2 ViT-B/14; [B, 3, 224, 224] -> patch tokens [B, 256, 768]."""
 
-    def __init__(self, device):
-        self.model = torch.hub.load("facebookresearch/dinov2", "dinov2_vitb14", verbose=False)
-        self.model.to(device).eval()
+    def __init__(self, device, checkpoint=DINO_CHECKPOINT):
+        self.model = load_dinov2("dinov2_vitb14", checkpoint).to(device)
         requires_grad(self.model, False)
 
     @torch.no_grad()
@@ -101,6 +102,9 @@ def main():
     ap.add_argument("--sampling-steps", default="100", help="respaced steps for evaluation")
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument(
+        "--dino-checkpoint", default=str(DINO_CHECKPOINT), help="DINOv2 ViT-B/14 weights"
+    )
     args = ap.parse_args()
 
     torch.manual_seed(args.seed)
@@ -125,7 +129,7 @@ def main():
     ema.eval()
     diffusion = create_diffusion(timestep_respacing="")
     sampler = create_diffusion(timestep_respacing=args.sampling_steps)
-    dino = Dino(device)
+    dino = Dino(device, args.dino_checkpoint)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0)
     print(f"DiT params: {sum(p.numel() for p in model.parameters()):,}", flush=True)
 

@@ -10,7 +10,11 @@ from PIL import Image
 class Dinov2Model(object):
     def __init__(self, device='cuda'):
         self.device = device
-        self.model = torch.hub.load('facebookresearch/dinov2', 'dinov2_vitb14')
+        # real2proc: load from the pinned submodule + local weights (no network), as the
+        # commented lines below suggest; see real2proc.inverse.dino.
+        from real2proc.inverse.dino import load_dinov2
+        self.model = load_dinov2('dinov2_vitb14')
+        # self.model = torch.hub.load('facebookresearch/dinov2', 'dinov2_vitb14')
         # To load from local directory
         # self.model = torch.hub.load('/path/to/your/local/dinov/repo', 'dinov2_vitb14', source='local', pretrained=False)
         # self.model.load_state_dict(torch.load('/path/to/your/local/weights'))

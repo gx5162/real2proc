@@ -9,9 +9,13 @@ made *by code in that file* (``sample_parameters``, its helpers, ``__init__``,
 
 - ``record``: call the real function (Infinigen's own RNG / seed) and log the value;
 - ``replay``: return a given value instead, so the build is a pure function of them.
+  The real function is still called (result discarded) so the RNG advances exactly as
+  when recording.
 
 Draws made by other files (material shaders, node-graph helpers) are untouched; that is
-appearance randomness controlled by the seed.
+appearance randomness controlled by the seed. Because replay keeps the RNG stream in
+step, replaying a recording under its seed reproduces the appearance as well (params
+from a model may take other branches, after which the stream differs).
 
 Each draw is identified by its *site*: the chain of (function, line, column) frames in
 the generator file from the outermost to the call itself, plus ``#k`` when the same
@@ -272,6 +276,10 @@ def _finish(log: DrawLog, site, kind, name, fn, args, kwargs, low, high):
         # to what this call can take (options and sizes can depend on earlier draws);
         # the log records the value actually used.
         value = log.values[site]
+        # Still make the real draw (result discarded) so the global RNG advances as in
+        # the recorded build: draws by other files after this one (material shaders)
+        # then see the same stream, so params + seed reproduce the appearance too.
+        fn(*args, **kwargs)
         if kind == CHOICE:
             value = min(max(int(value), 0), len(opts) - 1)
             result = opts[value]

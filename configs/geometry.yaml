@@ -1,0 +1,16 @@
+# Stage A (geometry): video -> keyframes + cameras + depth with VGGT-1B
+# (scripts/run_geometry.py). Every key can be overridden on the command line,
+# e.g. --num-keyframes 32.
+
+checkpoint: data/checkpoints/vggt/model.pt
+device: cuda
+
+# keyframes, uniformly spaced over the video. VGGT runs all of them in one pass, so GPU
+# memory grows with this number; lower it if you run out of memory. Frames are resized
+# to 518 px wide (16:9 landscape -> 518 x 294; portrait is center-cropped to 518 x 518).
+num_keyframes: 48
+
+# .ply export (--ply): keep this fraction of pixels by depth confidence, and every
+# `ply_stride`-th pixel in each direction.
+ply_keep: 0.5
+ply_stride: 2
