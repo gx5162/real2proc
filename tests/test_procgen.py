@@ -128,7 +128,7 @@ def _material_values(before) -> np.ndarray:
     return np.array(vals)
 
 
-@pytest.mark.parametrize("name", ["box", "cabinet", "door"])
+@pytest.mark.parametrize("name", ["box", "cabinet", "door", "bed", "chair", "dining_table"])
 def test_params_and_seed_reproduce_materials(name):
     """build(params, seed) gives the native build's materials: replayed draws still
     advance the RNG, so material shaders drawing after them see the same stream."""

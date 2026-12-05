@@ -1,0 +1,541 @@
+{
+ "schema": {
+  "name": "armchair",
+  "params": [
+   {
+    "type": "Continuous",
+    "name": "arm_dimensions[0]",
+    "conditional": false,
+    "fixed": true,
+    "low": 1.0,
+    "high": 1.0
+   },
+   {
+    "type": "Continuous",
+    "name": "arm_dimensions[0]_2",
+    "conditional": false,
+    "fixed": true,
+    "low": 1.0,
+    "high": 1.0
+   },
+   {
+    "type": "Continuous",
+    "name": "arm_dimensions[1]",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.06,
+    "high": 0.15
+   },
+   {
+    "type": "Continuous",
+    "name": "arm_dimensions[1]_2",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.06,
+    "high": 0.15
+   },
+   {
+    "type": "Continuous",
+    "name": "arm_dimensions[2]",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.5,
+    "high": 0.75
+   },
+   {
+    "type": "Continuous",
+    "name": "arm_dimensions[2]_2",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.5,
+    "high": 0.75
+   },
+   {
+    "type": "Continuous",
+    "name": "arm_height",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.7,
+    "high": 1.0
+   },
+   {
+    "type": "Continuous",
+    "name": "arm_height_2",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.7,
+    "high": 1.0
+   },
+   {
+    "type": "Categorical",
+    "name": "arm_type",
+    "conditional": false,
+    "fixed": false,
+    "choices": [
+     0,
+     1,
+     2
+    ],
+    "weights": [
+     0.4,
+     0.2,
+     0.4
+    ],
+    "labels": [
+     "0",
+     "1",
+     "2"
+    ]
+   },
+   {
+    "type": "Categorical",
+    "name": "arm_type_2",
+    "conditional": false,
+    "fixed": false,
+    "choices": [
+     0,
+     1,
+     2
+    ],
+    "weights": [
+     0.4,
+     0.2,
+     0.4
+    ],
+    "labels": [
+     "0",
+     "1",
+     "2"
+    ]
+   },
+   {
+    "type": "Continuous",
+    "name": "arm_width",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.6,
+    "high": 0.9
+   },
+   {
+    "type": "Continuous",
+    "name": "arm_width_2",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.6,
+    "high": 0.9
+   },
+   {
+    "type": "Continuous",
+    "name": "arms_angle",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.0,
+    "high": 1.08
+   },
+   {
+    "type": "Continuous",
+    "name": "arms_angle_2",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.0,
+    "high": 1.08
+   },
+   {
+    "type": "Continuous",
+    "name": "back_dimensions[0]",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.15,
+    "high": 0.25
+   },
+   {
+    "type": "Continuous",
+    "name": "back_dimensions[0]_2",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.15,
+    "high": 0.25
+   },
+   {
+    "type": "Continuous",
+    "name": "back_dimensions[2]",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.5,
+    "high": 0.75
+   },
+   {
+    "type": "Continuous",
+    "name": "back_dimensions[2]_2",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.5,
+    "high": 0.75
+   },
+   {
+    "type": "Continuous",
+    "name": "backrest_angle",
+    "conditional": false,
+    "fixed": false,
+    "low": -0.5,
+    "high": -0.15
+   },
+   {
+    "type": "Continuous",
+    "name": "backrest_angle_2",
+    "conditional": false,
+    "fixed": false,
+    "low": -0.5,
+    "high": -0.15
+   },
+   {
+    "type": "Continuous",
+    "name": "backrest_width",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.1,
+    "high": 0.2
+   },
+   {
+    "type": "Continuous",
+    "name": "backrest_width_2",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.1,
+    "high": 0.2
+   },
+   {
+    "type": "Continuous",
+    "name": "baseboard_height",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.05,
+    "high": 0.09
+   },
+   {
+    "type": "Continuous",
+    "name": "baseboard_height_2",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.05,
+    "high": 0.09
+   },
+   {
+    "type": "Continuous",
+    "name": "cond_l1420",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.0,
+    "high": 1.0
+   },
+   {
+    "type": "Continuous",
+    "name": "cond_l1420_2",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.0,
+    "high": 1.0
+   },
+   {
+    "type": "Continuous",
+    "name": "cond_l1421",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.0,
+    "high": 1.0
+   },
+   {
+    "type": "Continuous",
+    "name": "cond_l1421_2",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.0,
+    "high": 1.0
+   },
+   {
+    "type": "Continuous",
+    "name": "cond_l1423",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.0,
+    "high": 1.0
+   },
+   {
+    "type": "Continuous",
+    "name": "cond_l1423_2",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.0,
+    "high": 1.0
+   },
+   {
+    "type": "Continuous",
+    "name": "cond_l1424",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.0,
+    "high": 1.0
+   },
+   {
+    "type": "Continuous",
+    "name": "cond_l1424_2",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.0,
+    "high": 1.0
+   },
+   {
+    "type": "Continuous",
+    "name": "dimensions[0]",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.95,
+    "high": 1.1
+   },
+   {
+    "type": "Continuous",
+    "name": "dimensions[0]_2",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.8,
+    "high": 1.0
+   },
+   {
+    "type": "Continuous",
+    "name": "dimensions[1]",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.9,
+    "high": 3.0
+   },
+   {
+    "type": "Continuous",
+    "name": "dimensions[1]_2",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.9,
+    "high": 1.1
+   },
+   {
+    "type": "Continuous",
+    "name": "dimensions[2]",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.69,
+    "high": 0.97
+   },
+   {
+    "type": "Continuous",
+    "name": "dimensions[2]_2",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.69,
+    "high": 0.97
+   },
+   {
+    "type": "Continuous",
+    "name": "foot_dimensions[0]",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.07,
+    "high": 0.25
+   },
+   {
+    "type": "Continuous",
+    "name": "foot_dimensions[0]_2",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.07,
+    "high": 0.25
+   },
+   {
+    "type": "Continuous",
+    "name": "leg_dimensions",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.4,
+    "high": 0.9
+   },
+   {
+    "type": "Continuous",
+    "name": "leg_dimensions_2",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.4,
+    "high": 0.9
+   },
+   {
+    "type": "Continuous",
+    "name": "leg_faces",
+    "conditional": false,
+    "fixed": false,
+    "low": 4.0,
+    "high": 25.0
+   },
+   {
+    "type": "Continuous",
+    "name": "leg_faces_2",
+    "conditional": false,
+    "fixed": false,
+    "low": 4.0,
+    "high": 25.0
+   },
+   {
+    "type": "Continuous",
+    "name": "leg_z",
+    "conditional": false,
+    "fixed": false,
+    "low": 1.1,
+    "high": 2.5
+   },
+   {
+    "type": "Continuous",
+    "name": "leg_z_2",
+    "conditional": false,
+    "fixed": false,
+    "low": 1.1,
+    "high": 2.5
+   },
+   {
+    "type": "Continuous",
+    "name": "scaling_footrest",
+    "conditional": false,
+    "fixed": false,
+    "low": 1.3,
+    "high": 1.6
+   },
+   {
+    "type": "Continuous",
+    "name": "scaling_footrest_2",
+    "conditional": false,
+    "fixed": false,
+    "low": 1.3,
+    "high": 1.6
+   },
+   {
+    "type": "Continuous",
+    "name": "seat_dimensions[1]",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.7,
+    "high": 1.0
+   },
+   {
+    "type": "Continuous",
+    "name": "seat_dimensions[1]_2",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.7,
+    "high": 1.0
+   },
+   {
+    "type": "Continuous",
+    "name": "seat_dimensions[2]",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.15,
+    "high": 0.3
+   },
+   {
+    "type": "Continuous",
+    "name": "seat_dimensions[2]_2",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.15,
+    "high": 0.3
+   },
+   {
+    "type": "Continuous",
+    "name": "seat_margin",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.97,
+    "high": 1.0
+   },
+   {
+    "type": "Continuous",
+    "name": "seat_margin_2",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.97,
+    "high": 1.0
+   },
+   {
+    "type": "Categorical",
+    "name": "sofa_fabric_gen_class",
+    "conditional": false,
+    "fixed": false,
+    "choices": [
+     "CoarseKnitFabric",
+     "FineKnitFabric",
+     "Leather",
+     "SofaFabric"
+    ],
+    "weights": [
+     0.30303030303030315,
+     0.30303030303030315,
+     0.09090909090909105,
+     0.30303030303030315
+    ],
+    "labels": []
+   }
+  ]
+ },
+ "sites": {
+  "dimensions[0]": "__init__:1435:26>sofa_parameter_distribution:1395:12",
+  "dimensions[1]": "__init__:1435:26>sofa_parameter_distribution:1396:12",
+  "dimensions[2]": "__init__:1435:26>sofa_parameter_distribution:1397:12",
+  "arm_dimensions[0]": "__init__:1435:26>sofa_parameter_distribution:1403:12",
+  "arm_dimensions[1]": "__init__:1435:26>sofa_parameter_distribution:1404:12",
+  "arm_dimensions[2]": "__init__:1435:26>sofa_parameter_distribution:1405:12",
+  "back_dimensions[0]": "__init__:1435:26>sofa_parameter_distribution:1407:28",
+  "back_dimensions[2]": "__init__:1435:26>sofa_parameter_distribution:1407:57",
+  "seat_dimensions[1]": "__init__:1435:26>sofa_parameter_distribution:1408:43",
+  "seat_dimensions[2]": "__init__:1435:26>sofa_parameter_distribution:1408:60",
+  "foot_dimensions[0]": "__init__:1435:26>sofa_parameter_distribution:1409:28",
+  "baseboard_height": "__init__:1435:26>sofa_parameter_distribution:1410:28",
+  "backrest_width": "__init__:1435:26>sofa_parameter_distribution:1411:26",
+  "seat_margin": "__init__:1435:26>sofa_parameter_distribution:1412:23",
+  "backrest_angle": "__init__:1435:26>sofa_parameter_distribution:1413:26",
+  "arm_type": "__init__:1435:26>sofa_parameter_distribution:1414:20",
+  "arm_width": "__init__:1435:26>sofa_parameter_distribution:1417:21",
+  "arm_height": "__init__:1435:26>sofa_parameter_distribution:1418:22",
+  "arms_angle": "__init__:1435:26>sofa_parameter_distribution:1419:22",
+  "cond_l1420": "__init__:1435:26>sofa_parameter_distribution:1420:28",
+  "cond_l1421": "__init__:1435:26>sofa_parameter_distribution:1421:22",
+  "scaling_footrest": "__init__:1435:26>sofa_parameter_distribution:1422:28",
+  "cond_l1423": "__init__:1435:26>sofa_parameter_distribution:1423:27",
+  "cond_l1424": "__init__:1435:26>sofa_parameter_distribution:1424:28",
+  "leg_dimensions": "__init__:1435:26>sofa_parameter_distribution:1425:26",
+  "leg_z": "__init__:1435:26>sofa_parameter_distribution:1426:17",
+  "leg_faces": "__init__:1435:26>sofa_parameter_distribution:1427:21",
+  "sofa_fabric_gen_class": "__init__:1440:36",
+  "dimensions[0]_2": "__init__:1474:26",
+  "dimensions[1]_2": "__init__:1474:43",
+  "dimensions[2]_2": "__init__:1474:62",
+  "arm_dimensions[0]_2": "__init__:1475:26>sofa_parameter_distribution:1403:12",
+  "arm_dimensions[1]_2": "__init__:1475:26>sofa_parameter_distribution:1404:12",
+  "arm_dimensions[2]_2": "__init__:1475:26>sofa_parameter_distribution:1405:12",
+  "back_dimensions[0]_2": "__init__:1475:26>sofa_parameter_distribution:1407:28",
+  "back_dimensions[2]_2": "__init__:1475:26>sofa_parameter_distribution:1407:57",
+  "seat_dimensions[1]_2": "__init__:1475:26>sofa_parameter_distribution:1408:43",
+  "seat_dimensions[2]_2": "__init__:1475:26>sofa_parameter_distribution:1408:60",
+  "foot_dimensions[0]_2": "__init__:1475:26>sofa_parameter_distribution:1409:28",
+  "baseboard_height_2": "__init__:1475:26>sofa_parameter_distribution:1410:28",
+  "backrest_width_2": "__init__:1475:26>sofa_parameter_distribution:1411:26",
+  "seat_margin_2": "__init__:1475:26>sofa_parameter_distribution:1412:23",
+  "backrest_angle_2": "__init__:1475:26>sofa_parameter_distribution:1413:26",
+  "arm_type_2": "__init__:1475:26>sofa_parameter_distribution:1414:20",
+  "arm_width_2": "__init__:1475:26>sofa_parameter_distribution:1417:21",
+  "arm_height_2": "__init__:1475:26>sofa_parameter_distribution:1418:22",
+  "arms_angle_2": "__init__:1475:26>sofa_parameter_distribution:1419:22",
+  "cond_l1420_2": "__init__:1475:26>sofa_parameter_distribution:1420:28",
+  "cond_l1421_2": "__init__:1475:26>sofa_parameter_distribution:1421:22",
+  "scaling_footrest_2": "__init__:1475:26>sofa_parameter_distribution:1422:28",
+  "cond_l1423_2": "__init__:1475:26>sofa_parameter_distribution:1423:27",
+  "cond_l1424_2": "__init__:1475:26>sofa_parameter_distribution:1424:28",
+  "leg_dimensions_2": "__init__:1475:26>sofa_parameter_distribution:1425:26",
+  "leg_z_2": "__init__:1475:26>sofa_parameter_distribution:1426:17",
+  "leg_faces_2": "__init__:1475:26>sofa_parameter_distribution:1427:21"
+ }
+}

@@ -1,4 +1,4 @@
-"""An Infinigen sim generator driven by explicit parameters.
+"""An Infinigen generator (sim object or static asset) driven by explicit parameters.
 
     from real2proc.procgen.generator import get_generator
 
@@ -41,8 +41,13 @@ class Generator:
         return f"Generator({self.name!r})"
 
     @property
+    def static(self) -> bool:
+        """No joints: one of Infinigen's static indoor assets (autoschema.STATIC_GENERATORS)."""
+        return autoschema.is_static(self.name)
+
+    @property
     def factory_class(self):
-        """The Infinigen sim factory class (holds export options / exclusions)."""
+        """The Infinigen factory class (a sim factory holds export options / exclusions)."""
         return autoschema.generator_module(self.name)[0]
 
     @property
@@ -67,15 +72,21 @@ class Generator:
 
     def build(self, params: dict, seed: int = 0):
         """Build one asset with exactly ``params``; returns the bpy object."""
+        from infinigen.core.util.math import FixedSeed
+
         self.schema.validate(params)
-        with intercept(self.module, "replay", self.draw_values(params)):
+        # same RNG state as autoschema.record_build, so the appearance matches too
+        with FixedSeed(seed), intercept(self.module, "replay", self.draw_values(params)):
             try:
                 return self.factory_class(seed).spawn_asset(i=0)
             except KeyError as e:
                 raise self._missing(e) from None
 
     def joint_params(self, params: dict) -> dict:
-        """Joint dynamics in the form of ``factory_class.sample_joint_parameters()``."""
+        """Joint dynamics in the form of ``factory_class.sample_joint_parameters()``;
+        {} for a static generator."""
+        if self.static:
+            return {}
         with intercept(self.module, "replay", self.draw_values(params)):
             try:
                 return self.factory_class.sample_joint_parameters()

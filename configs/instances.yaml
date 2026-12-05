@@ -1,0 +1,80 @@
+# Stage B (instances): SAM 3 text prompts and aggregation settings
+# (scripts/run_instances.py). Every key in `sam3` and `aggregate` can be overridden on
+# the command line.
+
+# Text prompts per Infinigen generator (names from src/real2proc/procgen/schemas/).
+# SAM 3 only returns objects matching these phrases; the prompt that found an object is
+# its category vote. Short everyday names work best; add synonyms as separate phrases.
+# Generators left out for room scans (parts or small tabletop items): door_handle,
+# faucet, soap_dispenser, pepper_grinder, plier.
+prompts:
+  cabinet: [cabinet, cupboard]
+  drawer: [chest of drawers, dresser]  # the `drawer` generator is a whole drawer unit
+  refrigerator: [refrigerator, fridge]
+  dishwasher: [dishwasher]
+  oven: [oven]
+  microwave: [microwave]
+  stovetop: [stovetop, cooktop]
+  toaster: [toaster]
+  door: [door]
+  window: [window]
+  trash: [trash can, wastebasket]
+  lamp: [lamp]
+  box: [cardboard box]
+  # static furniture (no joints)
+  bed: [bed]
+  sofa: [sofa, couch]
+  armchair: [armchair]
+  chair: [chair]
+  office_chair: [office chair]
+  dining_table: [dining table, table]
+  coffee_table: [coffee table]
+  side_table: [side table, end table]
+  desk: [desk]  # sidetable_desk is a desk variant: no prompt of its own
+  bookcase: [bookcase, bookshelf]
+  large_shelf: [shelving unit]
+  cell_shelf: [cube shelf]
+  tv_stand: [tv stand]
+
+# Look-alikes we have no generator for. They are prompted too, so when an object is
+# found both as "cabinet" and as "wardrobe", the vote decides; objects whose vote goes
+# to `ignore` are dropped.
+ignore: [wardrobe, television]
+
+sam3:
+  # local copy (README, "Model checkpoints"); a Hugging Face id like facebook/sam3 also works
+  model: data/checkpoints/sam3
+  device: cuda
+  # run SAM 3 on every `stride`-th video frame (plus every keyframe); 2 = 15 fps for a
+  # 30 fps video. Denser tracking keeps object ids stable between keyframes.
+  stride: 2
+  # detections below this score are not counted
+  min_score: 0.4
+
+aggregate:
+  # two tracks are the same object if their masks overlap with mean IoU >= this on
+  # the keyframes where both are visible (e.g. one found as "cabinet" and as "cupboard")
+  merge_iou: 0.5
+  # drop objects seen in fewer video frames / keyframes than this
+  min_frames: 5
+  min_keyframes: 2
+  # crops: up to `num_crops` keyframes per object, preferring large, untruncated views
+  # that differ by at least `crop_min_angle` degrees in viewing direction
+  num_crops: 6
+  crop_min_angle: 15
+  crop_size: 256
+  crop_margin: 0.1  # fraction of the box size added on each side
+  # point clouds: erode masks by this many keyframe pixels (no background bleeding at
+  # object edges), keep this fraction of the scene's pixels by depth confidence
+  erode_px: 3
+  conf_keep: 0.7
+  # a part found as its own object is dropped when it sits inside a container: SAM 3
+  # finds cabinet doors as "door". A door is dropped if at least embedded_inside of its
+  # mask is within a cabinet's (or other listed container's) mask in at least
+  # embedded_frames of the keyframes where both are seen (at least
+  # embedded_min_keyframes). A room door is never inside another object's mask.
+  embedded:
+    door: [cabinet, drawer, refrigerator, dishwasher, oven, microwave]
+  embedded_inside: 0.9
+  embedded_frames: 0.8
+  embedded_min_keyframes: 2

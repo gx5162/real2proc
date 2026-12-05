@@ -1,0 +1,109 @@
+{
+ "schema": {
+  "name": "cell_shelf",
+  "params": [
+   {
+    "type": "Continuous",
+    "name": "attachment_size",
+    "conditional": false,
+    "fixed": false,
+    "low": -0.05,
+    "high": 0.15000000000000002
+   },
+   {
+    "type": "Continuous",
+    "name": "dimensions[0]",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.3,
+    "high": 0.45
+   },
+   {
+    "type": "Continuous",
+    "name": "dimensions[1]",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.7,
+    "high": 2.0999999999999996
+   },
+   {
+    "type": "Continuous",
+    "name": "dimensions[2]",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.35,
+    "high": 2.0999999999999996
+   },
+   {
+    "type": "Continuous",
+    "name": "division_board_thickness",
+    "conditional": false,
+    "fixed": false,
+    "low": -0.010000000000000002,
+    "high": 0.04
+   },
+   {
+    "type": "Continuous",
+    "name": "external_board_thickness",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.015,
+    "high": 0.065
+   },
+   {
+    "type": "Categorical",
+    "name": "set_material_2.material",
+    "conditional": false,
+    "fixed": false,
+    "choices": [
+     "MetalBasic",
+     "BrushedMetal",
+     "GalvanizedMetal",
+     "GrainedMetal",
+     "HammeredMetal",
+     "BrushedBlackMetal"
+    ],
+    "weights": [
+     0.3749999999999994,
+     0.25000000000000017,
+     0.12500000000000008,
+     0.12500000000000008,
+     0.08750000000000006,
+     0.037500000000000026
+    ],
+    "labels": []
+   },
+   {
+    "type": "Categorical",
+    "name": "wood_material",
+    "conditional": false,
+    "fixed": false,
+    "choices": [
+     0,
+     1,
+     2
+    ],
+    "weights": [
+     0.3,
+     0.2,
+     0.5
+    ],
+    "labels": [
+     "black_wood",
+     "white",
+     "wood"
+    ]
+   }
+  ]
+ },
+ "sites": {
+  "dimensions[0]": "__init__:1424:26>sample_params:1526:12",
+  "dimensions[1]": "__init__:1424:26>sample_params:1527:12",
+  "dimensions[2]": "__init__:1424:26>sample_params:1528:12",
+  "division_board_thickness": "__init__:1425:26>get_asset_params:1441:16",
+  "external_board_thickness": "__init__:1425:26>get_asset_params:1445:16",
+  "attachment_size": "__init__:1425:26>get_asset_params:1465:48",
+  "wood_material": "__init__:1425:26>get_asset_params:1467:38",
+  "set_material_2.material": "create_asset:1514:8>geometry_nodes:1395:24"
+ }
+}

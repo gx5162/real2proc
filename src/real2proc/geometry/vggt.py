@@ -34,6 +34,20 @@ def input_shape(height: int, width: int) -> tuple[int, int, int]:
     return resized, min(resized, WIDTH), WIDTH
 
 
+def mask_to_model(mask: np.ndarray) -> np.ndarray:
+    """(H, W) bool mask at source-frame size -> bool mask at the model's keyframe size.
+
+    Same resize + center crop as ``preprocess``; area resampling, then a pixel is in
+    the mask if at least half of it was covered.
+    """
+    import cv2
+
+    resized, h, w = input_shape(*mask.shape[:2])
+    top = (resized - h) // 2
+    m = cv2.resize(mask.astype(np.float32), (w, resized), interpolation=cv2.INTER_AREA)
+    return m[top : top + h] >= 0.5
+
+
 def preprocess(images):
     """RGB uint8 frames (all the same size) -> (tensor (N, 3, h, w) in [0, 1], uint8 (N, h, w, 3))."""
     import torch

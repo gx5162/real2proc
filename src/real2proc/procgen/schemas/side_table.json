@@ -1,0 +1,259 @@
+{
+ "schema": {
+  "name": "side_table",
+  "params": [
+   {
+    "type": "Continuous",
+    "name": "bottom_scale",
+    "conditional": true,
+    "fixed": false,
+    "low": 1.0,
+    "high": 1.2
+   },
+   {
+    "type": "Continuous",
+    "name": "h",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.75,
+    "high": 1.25
+   },
+   {
+    "type": "Continuous",
+    "name": "leg_curve_ctrl_pts[0]",
+    "conditional": true,
+    "fixed": false,
+    "low": 0.1,
+    "high": 0.2
+   },
+   {
+    "type": "Continuous",
+    "name": "leg_curve_ctrl_pts[1]",
+    "conditional": true,
+    "fixed": false,
+    "low": 0.1,
+    "high": 0.2
+   },
+   {
+    "type": "Continuous",
+    "name": "leg_curve_ctrl_pts[1]_2",
+    "conditional": true,
+    "fixed": false,
+    "low": 0.85,
+    "high": 0.95
+   },
+   {
+    "type": "Continuous",
+    "name": "leg_curve_ctrl_pts[2]",
+    "conditional": true,
+    "fixed": false,
+    "low": 0.2,
+    "high": 0.3
+   },
+   {
+    "type": "Continuous",
+    "name": "leg_curve_ctrl_pts[2]_2",
+    "conditional": true,
+    "fixed": false,
+    "low": 0.4,
+    "high": 0.6
+   },
+   {
+    "type": "Continuous",
+    "name": "leg_diameter",
+    "conditional": true,
+    "fixed": false,
+    "low": 0.10093602913434101,
+    "high": 0.16862886760834045
+   },
+   {
+    "type": "Continuous",
+    "name": "leg_diameter_2",
+    "conditional": true,
+    "fixed": false,
+    "low": 0.07,
+    "high": 0.1
+   },
+   {
+    "type": "Continuous",
+    "name": "leg_diameter_3",
+    "conditional": true,
+    "fixed": false,
+    "low": 0.05,
+    "high": 0.07
+   },
+   {
+    "type": "Categorical",
+    "name": "leg_style",
+    "conditional": false,
+    "fixed": false,
+    "choices": [
+     0,
+     1,
+     2
+    ],
+    "weights": [
+     0.5,
+     0.1,
+     0.4
+    ],
+    "labels": [
+     "straight",
+     "single_stand",
+     "square"
+    ]
+   },
+   {
+    "type": "Continuous",
+    "name": "material_params/cond_l222",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.0,
+    "high": 1.0
+   },
+   {
+    "type": "Continuous",
+    "name": "material_params/cond_l223",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.0,
+    "high": 1.0
+   },
+   {
+    "type": "Categorical",
+    "name": "material_params/leg_material",
+    "conditional": false,
+    "fixed": false,
+    "choices": [
+     "Ceramic",
+     "Glass",
+     "Plastic",
+     "MetalBasic",
+     "Wood"
+    ],
+    "weights": [
+     0.20000000000000015,
+     0.20000000000000015,
+     0.20000000000000015,
+     0.20000000000000015,
+     0.20000000000000015
+    ],
+    "labels": []
+   },
+   {
+    "type": "Categorical",
+    "name": "material_params/top_material",
+    "conditional": false,
+    "fixed": false,
+    "choices": [
+     "Marble",
+     "TiledWood",
+     "Wood",
+     "PlasticRough",
+     "GlassVolume"
+    ],
+    "weights": [
+     0.22222222222222165,
+     0.22222222222222165,
+     0.22222222222222165,
+     0.11111111111111083,
+     0.22222222222222165
+    ],
+    "labels": []
+   },
+   {
+    "type": "Categorical",
+    "name": "parameters.strecher_increament",
+    "conditional": false,
+    "fixed": false,
+    "choices": [
+     0,
+     1,
+     2
+    ],
+    "weights": [
+     1.0,
+     1.0,
+     1.0
+    ],
+    "labels": [
+     "0",
+     "1",
+     "2"
+    ]
+   },
+   {
+    "type": "Continuous",
+    "name": "parameters.strecher_relative_pos",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.2,
+    "high": 0.6
+   },
+   {
+    "type": "Continuous",
+    "name": "parameters.top_profile_fillet_ratio",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.0,
+    "high": 0.02
+   },
+   {
+    "type": "Continuous",
+    "name": "parameters.top_vertical_fillet_ratio",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.1,
+    "high": 0.3
+   },
+   {
+    "type": "Continuous",
+    "name": "top_scale",
+    "conditional": true,
+    "fixed": false,
+    "low": 0.6,
+    "high": 0.7
+   },
+   {
+    "type": "Continuous",
+    "name": "top_thickness",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.03,
+    "high": 0.06
+   },
+   {
+    "type": "Continuous",
+    "name": "w",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.75,
+    "high": 1.25
+   }
+  ]
+ },
+ "sites": {
+  "w": "__init__:349:23",
+  "h": "__init__:350:27",
+  "leg_style": "__init__:202:26>sample_parameters:246:20",
+  "leg_diameter": "__init__:202:26>sample_parameters:251:27",
+  "leg_curve_ctrl_pts[0]": "__init__:202:26>sample_parameters:254:22",
+  "leg_curve_ctrl_pts[1]": "__init__:202:26>sample_parameters:255:22",
+  "leg_curve_ctrl_pts[2]": "__init__:202:26>sample_parameters:256:22",
+  "top_scale": "__init__:202:26>sample_parameters:260:24",
+  "top_thickness": "__init__:202:26>sample_parameters:289:24",
+  "parameters.top_profile_fillet_ratio": "__init__:202:26>sample_parameters:295:40",
+  "parameters.top_vertical_fillet_ratio": "__init__:202:26>sample_parameters:297:41",
+  "parameters.strecher_relative_pos": "__init__:202:26>sample_parameters:310:37",
+  "parameters.strecher_increament": "__init__:202:26>sample_parameters:311:35",
+  "material_params/top_material": "__init__:208:16>get_material_params:215:27",
+  "material_params/leg_material": "__init__:208:16>get_material_params:216:27",
+  "material_params/cond_l222": "__init__:208:16>get_material_params:222:26",
+  "material_params/cond_l223": "__init__:208:16>get_material_params:223:28",
+  "leg_diameter_3": "__init__:202:26>sample_parameters:273:27",
+  "leg_curve_ctrl_pts[1]_2": "__init__:202:26>sample_parameters:279:22",
+  "leg_curve_ctrl_pts[2]_2": "__init__:202:26>sample_parameters:280:22",
+  "bottom_scale": "__init__:202:26>sample_parameters:284:27",
+  "leg_diameter_2": "__init__:202:26>sample_parameters:265:27"
+ }
+}

@@ -69,8 +69,79 @@ EXTRA_MODULES = {
 }
 
 
+_OBJ = "infinigen.assets.objects"
+
+# Static (non-articulated) generators: name -> (factory "module:Class", modules whose
+# draws are params). Infinigen's indoor asset factories; no joints, exported as one link.
+STATIC_GENERATORS = {
+    # frame + mattress, no bedding (real2proc.procgen.static_factories)
+    "bed": (
+        "real2proc.procgen.static_factories:BedFactory",
+        [
+            f"{_OBJ}.seating.bed",
+            f"{_OBJ}.seating.bedframe",
+            f"{_OBJ}.seating.chairs.chair",
+            f"{_OBJ}.seating.mattress",
+        ],
+    ),  # fmt: skip
+    "sofa": (f"{_OBJ}.seating.sofa:SofaFactory", [f"{_OBJ}.seating.sofa"]),
+    "armchair": (f"{_OBJ}.seating.sofa:ArmChairFactory", [f"{_OBJ}.seating.sofa"]),
+    "chair": (f"{_OBJ}.seating.chairs.chair:ChairFactory", [f"{_OBJ}.seating.chairs.chair"]),
+    "office_chair": (
+        f"{_OBJ}.seating.chairs.office_chair:OfficeChairFactory",
+        [f"{_OBJ}.seating.chairs.office_chair"],
+    ),
+    "dining_table": (
+        f"{_OBJ}.tables.dining_table:TableDiningFactory",
+        [f"{_OBJ}.tables.dining_table"],
+    ),
+    "coffee_table": (
+        f"{_OBJ}.tables.dining_table:CoffeeTableFactory",
+        [f"{_OBJ}.tables.dining_table"],
+    ),
+    "side_table": (f"{_OBJ}.tables.dining_table:SideTableFactory", [f"{_OBJ}.tables.dining_table"]),
+    "desk": (f"{_OBJ}.shelves.simple_desk:SimpleDeskFactory", [f"{_OBJ}.shelves.simple_desk"]),
+    "sidetable_desk": (
+        f"{_OBJ}.shelves.simple_desk:SidetableDeskFactory",
+        [f"{_OBJ}.shelves.simple_desk"],
+    ),
+    "bookcase": (
+        f"{_OBJ}.shelves.simple_bookcase:SimpleBookcaseFactory",
+        [f"{_OBJ}.shelves.simple_bookcase"],
+    ),
+    "large_shelf": (
+        f"{_OBJ}.shelves.large_shelf:LargeShelfFactory",
+        [f"{_OBJ}.shelves.large_shelf"],
+    ),
+    "cell_shelf": (f"{_OBJ}.shelves.cell_shelf:CellShelfFactory", [f"{_OBJ}.shelves.cell_shelf"]),
+    "tv_stand": (f"{_OBJ}.shelves.cell_shelf:TVStandFactory", [f"{_OBJ}.shelves.cell_shelf"]),
+}
+
+
+def sim_names() -> list[str]:
+    from infinigen.assets.sim_objects.mapping import OBJECT_CLASS_MAP
+
+    return sorted(OBJECT_CLASS_MAP)
+
+
+def all_names() -> list[str]:
+    """Every generator a schema can be made for: Infinigen's sim objects + static ones."""
+    return sorted([*sim_names(), *STATIC_GENERATORS])
+
+
+def is_static(name: str) -> bool:
+    return name in STATIC_GENERATORS
+
+
 def generator_module(name: str):
     """(factory class, module or list of modules whose draws are params)."""
+    if name in STATIC_GENERATORS:
+        path, modules = STATIC_GENERATORS[name]
+        mod, cls_name = path.split(":")
+        cls = getattr(importlib.import_module(mod), cls_name)
+        modules = [importlib.import_module(m) for m in modules]
+        return cls, modules[0] if len(modules) == 1 else modules
+
     from infinigen.assets.sim_objects.mapping import OBJECT_CLASS_MAP
 
     cls = OBJECT_CLASS_MAP[name]
@@ -98,15 +169,19 @@ def record_build(name: str, seed: int, keep_object: bool = False):
 
     def sample_joints():
         # Infinigen draws joint dynamics from the unseeded global RNG at export time
+        if is_static(name):
+            return  # no joints
         with FixedSeed(seed):
             cls.sample_joint_parameters()
 
+    # FixedSeed around the constructor too: some factories draw before seeding
+    # themselves (CoffeeTableFactory's dimensions), i.e. from the global RNG state
     if keep_object:
-        with intercept(module, "record") as log:
+        with FixedSeed(seed), intercept(module, "record") as log:
             obj = cls(seed).spawn_asset(i=0)
             sample_joints()
         return obj, log.draws
-    with cleanup_new_datablocks(), intercept(module, "record") as log:
+    with cleanup_new_datablocks(), FixedSeed(seed), intercept(module, "record") as log:
         cls(seed).spawn_asset(i=0)
         sample_joints()
     # materials / node groups from the build accumulate and slow later builds

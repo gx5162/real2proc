@@ -56,9 +56,12 @@ learning — for placement (D).**
   more accurate but its weights are gated by an automated review that rejected our
   request, and neither model outputs metric scale or gravity, so it would not
   remove the steps below.
-- Metric scale and gravity are estimated after VGGT (`geometry/scale.py`, not yet
-  written): gravity from the floor plane / dominant vertical direction, scale from
-  known-size priors (doors ~2 m, counters ~0.9 m).
+- Metric scale and gravity are estimated after stage B (`geometry/scale.py`,
+  `scripts/run_scale.py`): gravity from the floor plane (else the walls, else the
+  camera orientation); scale is the weighted median of known-size guesses (camera
+  height, ceiling height, door / fridge / dishwasher heights), with user-measured
+  heights (`--known`) overriding the priors. Outputs stay in model units; `scale`
+  converts.
 - Deliverable: `geometry.npz` per scene with cameras, depth, confidence, gravity
   vector, metric scale factor (format: `real2proc.io.geometry`).
 
@@ -104,7 +107,8 @@ The model is a diffusion model, optionally refined per object:
 
 **Shared C1 model on the DI-PCG backbone.** DI-PCG trains one DiT per generator. Its
 DiT already makes one token per parameter (`x_embedder = Linear(1, hidden)`), so one
-model can serve all 18 generators (encoded dims 27 for faucet up to 235 for lamp) with
+model can serve all 32 generators (18 articulated + 14 static furniture; encoded dims 9
+for sidetable_desk up to 235 for lamp) with
 small changes in `inverse/dipcg/`:
 
 1. *Variable length:* each batch holds one generator, so there's no padding and no
@@ -167,6 +171,24 @@ kinematic tree comes for free with the recovered parameters.
 
 ### D. Placement (geometric, no learning)
 
+Implemented (first pass): `placement/obb.py`, `placement/icp.py`,
+`scripts/run_placement.py` -> `placements.json`. Steps 1, 3 and 4 below, with ICP
+over yaw, position and per-axis stretch from four quarter-turn starts; the bottom is
+held on the floor or on the lowest seen point. Step 2 is its own stage, `room/layout.py`,
+`scripts/run_room.py` -> `room.json`: wall planes (objects masked out) snapped to a
+rectangle, unseen sides closed past the scan, ceiling or 2.6 m, room type from the
+objects; doors and windows located in their walls by casting their masks onto the
+wall plane (`room/openings.py`; cabinet doors, in front of the wall, are rejected);
+assembly builds it with Infinigen's `PredefinedFloorPlanSolver` plus skirting boards,
+cuts the openings and fills them with the stage C door / window assets stretched to
+fit. Wall / floor / ceiling materials: the Infinigen (class, seed) whose library render
+is closest to keyframe crops of that surface (class by DINOv2, seed by colour;
+`room/materials.py`). Not done yet: setting the door / window size params from the
+opening instead of stretching, non-rectangular rooms, masking objects SAM 3 dropped as
+`ignore` (e.g. a bed) out of the floor crops. Step 5 is not done yet. A
+render-and-compare refinement (rendered depth and silhouettes against VGGT depth and
+SAM 3 masks per keyframe) would constrain the unseen sides; not done yet.
+
 1. Fit floor plane from VGGT points (use gravity estimate to constrain the normal).
 2. Fit wall planes → room polygon → feed Infinigen's room/layout generator.
 3. Per instance: upright oriented bounding box on the object point cloud →
@@ -177,6 +199,13 @@ kinematic tree comes for free with the recovered parameters.
    constraints.
 
 ### E. Assembly and export
+
+Implemented (first pass): `assembly/scene.py`, `assembly/stretch.py`,
+`scripts/run_assembly.py` -> `scene.json`, `sim/<id>/` (URDF with the stretch built in),
+`scene.glb`, `scene.blend`, and the room from `room.json` (`assembly/room.py`: Infinigen
+walls, floor and ceiling in the .blend, quads in the glb, `sim/room.urdf`).
+`scripts/run_pipeline.py` runs A-E. Not done yet: a whole-scene MJCF, and feeding the
+measured size back into the generators' size params instead of stretching.
 
 - Instantiate all assets with recovered parameters and poses in one Infinigen scene.
 - Export `.blend`, USD, and per-object URDF/MJCF (articulated objects).

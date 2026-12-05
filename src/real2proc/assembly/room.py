@@ -1,0 +1,291 @@
+"""The room (room.json) in each of assembly's outputs.
+
+    surfaces(room)                   # floor, walls, ceiling as inward-facing quads (glb)
+    write_urdf(room, path, t)        # static boxes of thickness t (sim/room.urdf)
+    build_blend(room, seed, t)       # Infinigen walls, floor, ceiling, skirting (bpy)
+    opening_matrix(room, o, b, t)    # where a door / window asset goes in its opening
+
+Openings (doors and windows, ``room.openings``) are holes in the walls everywhere:
+cut through Infinigen's walls, left out of the quads and the slabs.
+
+Everything is in the scene frame (metres, +z up, floor at z = 0); the room's inside is
+``room.lo``..``room.hi`` in its own frame (``room.pose()``) and 0..``room.height`` in z.
+"""
+
+from __future__ import annotations
+
+import itertools
+from pathlib import Path
+
+import numpy as np
+
+from real2proc.io.room import Room
+
+GRAY = {
+    "floor": [150, 150, 150, 255],
+    "wall": [215, 215, 210, 255],
+    "ceiling": [235, 235, 235, 255],
+}
+
+
+def _quad(corners: np.ndarray):
+    import trimesh
+
+    return trimesh.Trimesh(np.asarray(corners, dtype=np.float64), [[0, 1, 2], [0, 2, 3]],
+                           process=False)  # fmt: skip
+
+
+def wall_pieces(room: Room, side: str, lo: float, hi: float) -> list[tuple]:
+    """The wall on ``side`` between ``lo`` and ``hi`` along it, minus its openings:
+    rectangles (a0, a1, z0, z1), along the wall and in z (0..height)."""
+    holes = [(o.start, o.end, o.bottom, o.top) for o in room.openings if o.side == side]
+    a_cuts = sorted(
+        {float(lo), float(hi), *(float(np.clip(v, lo, hi)) for h in holes for v in h[:2])}
+    )
+    z_cuts = sorted(
+        {0.0, room.height, *(float(np.clip(v, 0, room.height)) for h in holes for v in h[2:])}
+    )
+    pieces = []
+    for a0, a1 in itertools.pairwise(a_cuts):
+        column = []
+        for z0, z1 in itertools.pairwise(z_cuts):
+            a, z = (a0 + a1) / 2, (z0 + z1) / 2
+            if any(h[0] < a < h[1] and h[2] < z < h[3] for h in holes):
+                continue
+            if column and abs(column[-1][3] - z0) < 1e-9:  # stack onto the cell below
+                column[-1] = (a0, a1, column[-1][2], z1)
+            else:
+                column.append((a0, a1, z0, z1))
+        pieces += column
+    return [p for p in pieces if p[1] - p[0] > 1e-6 and p[3] - p[2] > 1e-6]
+
+
+def _wall_quad(room: Room, side: str, a0: float, a1: float, z0: float, z1: float):
+    """Corners, room frame, of a wall piece, wound to face into the room."""
+    (x0, y0), (x1, y1) = room.lo, room.hi
+    return {
+        "-x": [[x0, a0, z0], [x0, a1, z0], [x0, a1, z1], [x0, a0, z1]],
+        "+x": [[x1, a0, z0], [x1, a0, z1], [x1, a1, z1], [x1, a1, z0]],
+        "-y": [[a0, y0, z0], [a0, y0, z1], [a1, y0, z1], [a1, y0, z0]],
+        "+y": [[a0, y1, z0], [a1, y1, z0], [a1, y1, z1], [a0, y1, z1]],
+    }[side]
+
+
+def surfaces(room: Room) -> dict:
+    """name -> trimesh quad facing into the room, in the scene frame: ``floor``,
+    ``ceiling`` and the walls, ``wall_-x`` .. ``wall_+y`` (``wall_+x.1`` .. for the
+    further pieces of a wall with openings). Viewers cull back faces, so from outside
+    the room is see-through."""
+    (x0, y0), (x1, y1), h = room.lo, room.hi, room.height
+    quads = {
+        "floor": [[x0, y0, 0], [x1, y0, 0], [x1, y1, 0], [x0, y1, 0]],
+        "ceiling": [[x0, y0, h], [x0, y1, h], [x1, y1, h], [x1, y0, h]],
+    }
+    for side in ("-x", "+x", "-y", "+y"):
+        k = room.along(side)
+        for i, piece in enumerate(wall_pieces(room, side, room.lo[k], room.hi[k])):
+            quads[f"wall_{side}" + (f".{i}" if i else "")] = _wall_quad(room, side, *piece)
+    out = {}
+    for name, corners in quads.items():
+        m = _quad(corners)
+        m.apply_transform(room.pose())
+        m.visual.face_colors = GRAY[name.split("_")[0]]
+        out[name] = m
+    return out
+
+
+def boxes(room: Room, thickness: float) -> dict:
+    """name -> (size (3,), centre (3,)) in the room frame: slabs of ``thickness`` just
+    outside the room's inside (floor below z = 0, walls past lo / hi, ceiling above);
+    walls with openings are several slabs (``wall_+x.1`` ..) around the holes."""
+    (x0, y0), (x1, y1), h, t = room.lo, room.hi, room.height, thickness
+    w, d = x1 - x0 + 2 * t, y1 - y0 + 2 * t
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    out = {
+        "floor": ([w, d, t], [cx, cy, -t / 2]),
+        "ceiling": ([w, d, t], [cx, cy, h + t / 2]),
+    }
+    for side in ("-x", "+x", "-y", "+y"):
+        k, axis = room.along(side), "xy".index(side[1])
+        across = room.wall(side).position + (t / 2 if side[0] == "+" else -t / 2)
+        lo, hi = room.lo[k] - t, room.hi[k] + t  # the corners are filled
+        for i, (a0, a1, z0, z1) in enumerate(wall_pieces(room, side, lo, hi)):
+            size, centre = np.zeros(3), np.zeros(3)
+            size[axis], size[k], size[2] = t, a1 - a0, z1 - z0
+            centre[axis], centre[k], centre[2] = across, (a0 + a1) / 2, (z0 + z1) / 2
+            out[f"wall_{side}" + (f".{i}" if i else "")] = (size.tolist(), centre.tolist())
+    return out
+
+
+def cutters(room: Room, thickness: float) -> list[tuple[np.ndarray, np.ndarray]]:
+    """(lo (3,), hi (3,)) boxes, room frame, through the wall at each opening: from 5 cm
+    inside the room (through the skirting) to past the wall's outside. A door's starts
+    1 mm above the floor, so the floor stays whole."""
+    out = []
+    for o in room.openings:
+        axis, k = "xy".index(o.side[1]), room.along(o.side)
+        pos = room.wall(o.side).position
+        across = (pos - 0.05, pos + thickness + 0.05) if o.side[0] == "+" else (
+            pos - thickness - 0.05, pos + 0.05)  # fmt: skip
+        lo, hi = np.zeros(3), np.zeros(3)
+        lo[axis], hi[axis] = across
+        lo[k], hi[k] = o.start, o.end
+        lo[2], hi[2] = max(o.bottom, 0.001), o.top
+        out.append((lo, hi))
+    return out
+
+
+def opening_matrix(room: Room, opening, bounds: np.ndarray, thickness: float) -> np.ndarray:
+    """(4, 4) affine putting a door or window asset in its opening, scene frame.
+
+    The assets (``door``, ``window``) stand on z = 0 with their thickness along x and
+    their width along y. Their x is turned into the room, their width and height
+    stretched to the opening's, and they are centred in it, halfway through the wall.
+    ``bounds`` is the asset's (2, 3) bounding box."""
+    lo, hi = np.asarray(bounds, dtype=np.float64)
+    side = opening.side
+    axis, k = "xy".index(side[1]), room.along(side)
+    outward = 1.0 if side[0] == "+" else -1.0
+    inward = np.zeros(2)
+    inward[axis] = -outward
+    R = np.eye(3)
+    R[:2, 0] = inward
+    R[:2, 1] = [-inward[1], inward[0]]  # z x inward: right-handed
+    S = np.diag([1.0, opening.width / (hi[1] - lo[1]), opening.height / (hi[2] - lo[2])])
+    anchor = np.array([(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]])
+    centre = np.zeros(3)
+    centre[axis] = room.wall(side).position + outward * thickness / 2
+    centre[k] = (opening.start + opening.end) / 2
+    centre[2] = opening.bottom
+    A = room.pose()[:3, :3] @ R @ S
+    M = np.eye(4)
+    M[:3, :3] = A
+    M[:3, 3] = room.pose()[:3, :3] @ centre - A @ anchor
+    return M
+
+
+def write_urdf(room: Room, path: str | Path, thickness: float) -> Path:
+    """A fixed URDF of the room's slabs, in the scene frame (its pose is identity)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rpy = f"0 0 {room.yaw:.6f}"
+    parts = []
+    for name, (size, centre) in boxes(room, thickness).items():
+        xyz = " ".join(f"{v:.6f}" for v in room.pose()[:3, :3] @ np.asarray(centre))
+        geom = f'<geometry><box size="{" ".join(f"{v:.6f}" for v in size)}" /></geometry>'
+        origin = f'<origin xyz="{xyz}" rpy="{rpy}" />'
+        parts.append(f'    <visual name="{name}">{origin}{geom}</visual>\n'
+                     f'    <collision name="{name}">{origin}{geom}</collision>')  # fmt: skip
+    path.write_text(
+        '<?xml version="1.0"?>\n<robot name="room">\n  <link name="room">\n'
+        + "\n".join(parts)
+        + "\n  </link>\n</robot>\n"
+    )
+    return path
+
+
+def build_blend(room: Room, seed: int, thickness: float, skirting: bool = True) -> list:
+    """Infinigen's walls, floor and ceiling for the room (``PredefinedFloorPlanSolver``)
+    with the materials room.json picked from the video, or else those
+    ``generate_indoors`` gives a room of this type, with skirting
+    boards along the floor and the ceiling, placed in the scene frame. Returns the new
+    top-level objects. The ceiling (and its skirting) is hidden in the viewport (it
+    still renders) and walls are see-through from outside there."""
+    import bmesh
+    import bpy
+    from infinigen.assets.objects.wall_decorations.skirting_board import make_skirting_board
+    from infinigen.core import tags
+    from infinigen.core.constraints.example_solver.room import decorate
+    from infinigen.core.constraints.example_solver.room.predefined import (
+        PredefinedFloorPlanSolver,
+    )
+    from infinigen.core.util import blender as butil
+    from infinigen.core.util.math import FixedSeed
+    from infinigen_examples.constraints import home as home_constraints
+    from mathutils import Matrix
+
+    from real2proc.room.materials import apply_material
+
+    before = set(bpy.data.objects)
+    with FixedSeed(seed):
+        consgraph = home_constraints.home_room_constraints()
+    constants = consgraph.constants
+    constants.n_stories = 1
+    constants.wall_thickness = thickness
+    constants.wall_height = room.height + thickness  # the floor is raised half a wall
+    PredefinedFloorPlanSolver(seed, consgraph, room.floor_plan(thickness)).solve()
+    meshed = list(butil.get_collection("placeholders:room_meshes").objects)
+    # openings: cut through the room's solid shell before it is split into surfaces
+    holes = []
+    for lo, hi in cutters(room, thickness):
+        lo, hi = lo + [0, 0, thickness / 2], hi + [0, 0, thickness / 2]  # build frame
+        bm = bmesh.new()
+        bmesh.ops.create_cube(bm, size=1.0)  # outward normals, as the boolean needs
+        for v in bm.verts:
+            v.co = [(lo[j] + hi[j]) / 2 + v.co[j] * (hi[j] - lo[j]) for j in range(3)]
+        mesh = bpy.data.meshes.new("opening_cutter")
+        bm.to_mesh(mesh)
+        bm.free()
+        holes.append(bpy.data.objects.new("opening_cutter", mesh))
+        bpy.context.scene.collection.objects.link(holes[-1])
+    _cut(meshed, holes)
+    ceiling_skirting = []
+    if skirting:
+        shells = list(butil.get_collection("placeholders:room_shells").objects)
+        with FixedSeed(seed):
+            known = set(bpy.data.objects)
+            make_skirting_board(constants, shells, tags.Subpart.SupportSurface)
+            floor_skirting = [o for o in bpy.data.objects if o not in known]
+            known = set(bpy.data.objects)
+            make_skirting_board(constants, shells, tags.Subpart.Ceiling)
+        ceiling_skirting = [o for o in bpy.data.objects if o not in known]
+        _cut(floor_skirting + ceiling_skirting, holes)  # no skirting across a doorway
+    for h in holes:
+        bpy.data.objects.remove(h, do_unlink=True)
+    split = decorate.split_rooms(meshed)
+    # materials picked from the video (room.json); Infinigen's random pick otherwise
+    default = {"wall": lambda objs: decorate.room_walls(objs, constants),
+               "floor": decorate.room_floors, "ceiling": decorate.room_ceilings}  # fmt: skip
+    for kind, fn in default.items():
+        objs = list(split[kind].objects)
+        chosen = room.materials.get(kind)
+        with FixedSeed(seed):
+            if chosen:
+                apply_material(objs, kind, chosen["material"], chosen["seed"])
+            else:
+                fn(objs)
+
+    M = room.pose()
+    M[2, 3] = -thickness / 2
+    new = [o for o in bpy.data.objects if o not in before]
+    for o in new:
+        if o.parent is None:
+            o.matrix_world = Matrix(M.tolist()) @ o.matrix_world
+    # the solver's untextured shells (placeholders:*) and the outside of the walls
+    for c in bpy.data.collections:
+        if c.name.startswith("placeholders:"):
+            for o in c.objects:
+                o.hide_viewport = o.hide_render = True
+    for o in split["exterior"].objects:
+        o.hide_viewport = o.hide_render = True
+    for o in [*split["ceiling"].objects, *ceiling_skirting]:
+        o.hide_viewport = True
+    for o in [*split["wall"].objects, *split["ceiling"].objects]:
+        for mat in getattr(o.data, "materials", []):
+            if mat is not None:
+                mat.use_backface_culling = True
+    return [o for o in new if o.parent is None]
+
+
+def _cut(objects: list, holes: list):
+    """Boolean-subtract every hole object from every mesh object, in place."""
+    import bpy
+
+    for o in objects:
+        if o.type != "MESH" or not holes:
+            continue
+        for h in holes:
+            mod = o.modifiers.new("opening", "BOOLEAN")
+            mod.operation, mod.object, mod.solver = "DIFFERENCE", h, "EXACT"
+            with bpy.context.temp_override(object=o, active_object=o):
+                bpy.ops.object.modifier_apply(modifier=mod.name)

@@ -12,6 +12,7 @@ requires-python = ">=3.11,<3.12"
 dependencies = [
     "numpy",
     "pyyaml",
+    "scipy",
     # Infinigen's URDF exporter breaks on trimesh>=4 (read-only mass_properties);
     # 3.22.5 is the version in Infinigen's uv.lock.
     "trimesh==3.22.5",
@@ -22,6 +23,8 @@ dev = ["pytest", "ruff"]
 # inverse model (inverse/dipcg, inverse/data, scripts/train_inverse.py). Install torch
 # from the CUDA 12.8 index first (RTX 50xx needs cu128), see README.
 ml = ["torch", "torchvision", "timm", "tqdm"]
+# instances (instances/sam3.py): SAM 3 video model, added in transformers 5.x
+instances = ["transformers==5.25.1"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

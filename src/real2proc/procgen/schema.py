@@ -68,7 +68,7 @@ PARAM_TYPES = {c.__name__: c for c in (Continuous, Integer, Categorical, Vector)
 
 @dataclass(frozen=True)
 class GeneratorSchema:
-    name: str  # key in Infinigen's sim OBJECT_CLASS_MAP
+    name: str  # generator name (autoschema.all_names())
     params: tuple[Param, ...]
 
     def __getitem__(self, name: str) -> Param:

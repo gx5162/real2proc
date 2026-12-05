@@ -1,0 +1,13 @@
+# Stage C (inverse model) on a scene (scripts/run_inverse.py). Every key can be
+# overridden on the command line, e.g. --num-samples 16.
+
+# trained C1 model from scripts/train_inverse.py
+checkpoint: logs/c1_small/last.pt
+device: cuda
+# param vectors sampled per crop; the prediction is the medoid of all of them
+num_samples: 8
+# diffusion steps per sample (respaced from 1000)
+sampling_steps: 100
+seed: 0
+# --export: format of the built assets in <scene>/assets/<id>/ (urdf, mjcf or usd)
+export_format: urdf

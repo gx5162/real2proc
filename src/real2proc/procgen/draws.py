@@ -208,6 +208,8 @@ def _bounds(name, args, kwargs):
         return 0.0, 1.0
     if name == "log_uniform":
         return float(args[0]), float(args[1])
+    if name == "clip_gaussian":
+        return float(kwargs.get("min", args[2])), float(kwargs.get("max", args[3]))
     return None, None  # normal etc.: unbounded
 
 
@@ -335,6 +337,7 @@ _NP_FUNCS = {
 _INFINIGEN_FUNCS = {
     "weighted_sample": CLASS,
     "log_uniform": CONTINUOUS,
+    "clip_gaussian": CONTINUOUS,  # (mean, std, min, max): a loop of normals, one param
     "random_general": VALUE,  # kind refined per spec in _draw
 }
 

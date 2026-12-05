@@ -60,9 +60,25 @@ python -c "import bpy, infinigen, real2proc; print(bpy.app.version_string)"
 # build one articulated cabinet from sampled params and export it as URDF (~5 s)
 python scripts/export_asset.py -n cabinet --sample-seed 3 -f urdf -o outputs/sim/cabinet_3
 
-# tests (~7 min; build, export, encoding, data generation and MuJoCo checks)
+# tests (~12 min; build, export, encoding, data generation and MuJoCo checks)
 python -m pytest tests -q
 ```
+
+### Generators
+
+32 generators, each with a parameter schema in `src/real2proc/procgen/schemas/`:
+
+- **Articulated (18):** Infinigen's sim objects (`infinigen/assets/sim_objects/`):
+  box, cabinet, dishwasher, door, door_handle, drawer, faucet, lamp, microwave, oven,
+  pepper_grinder, plier, refrigerator, soap_dispenser, stovetop, toaster, trash, window.
+- **Static (14):** Infinigen's indoor furniture factories (`autoschema.STATIC_GENERATORS`):
+  bed (frame and mattress, no bedding), sofa, armchair, chair, office_chair,
+  dining_table, coffee_table, side_table, desk, sidetable_desk, bookcase, large_shelf,
+  cell_shelf, tv_stand. They have no joints and export as one rigid link fixed to the
+  world (URDF or MJCF; no USD), with baked textures and convex collision pieces.
+
+Regenerate schemas after changing the Infinigen submodule (draw sites are file
+positions): `python scripts/gen_schemas.py` (all), or `-n bed sofa` for some.
 
 ### Training data for the inverse model
 
@@ -105,7 +121,7 @@ so checkpoints are never committed.
 | Model | Used by | How it is obtained | Location |
 |---|---|---|---|
 | VGGT-1B | geometry (A) | manual download | `data/checkpoints/vggt/model.pt` |
-| SAM 3 | instances (B) | automatic on first use, gated | Hugging Face cache (`$HF_HOME`) |
+| SAM 3 | instances (B) | manual download, gated | `data/checkpoints/sam3/` |
 | DINOv2 ViT-B/14 | inverse model (C1) | manual download | `data/checkpoints/dinov2/dinov2_vitb14_pretrain.pth` |
 
 **VGGT-1B** (5 GB, no access request needed; CC-BY-NC-4.0, non-commercial):
@@ -123,24 +139,18 @@ mkdir -p data/checkpoints/dinov2
 wget -P data/checkpoints/dinov2 https://dl.fbaipublicfiles.com/dinov2/dinov2_vitb14/dinov2_vitb14_pretrain.pth
 ```
 
-**SAM 3** is gated: request access once on [facebook/sam3](https://huggingface.co/facebook/sam3),
-then log in with `hf auth login` (paste a read token from
-https://huggingface.co/settings/tokens). `transformers` fetches it the first time
-`facebook/sam3` is loaded. To fetch it in advance, for example before running on cluster
-nodes without internet:
+**SAM 3** (3.4 GB) is gated: request access once on
+[facebook/sam3](https://huggingface.co/facebook/sam3), then log in with a read token
+from https://huggingface.co/settings/tokens and download it:
 
 ```bash
-hf download facebook/sam3
+hf auth login
+hf download facebook/sam3 --local-dir data/checkpoints/sam3
 ```
 
-**Clusters.** VGGT and DINOv2 load from `data/checkpoints/`, so compute nodes need no
-internet. SAM 3 goes to the Hugging Face cache (`~/.cache` by default): point it at
-shared storage and fill it once on a node with internet:
-
-```bash
-export HF_HOME=/n/fs/<share>/cache/huggingface
-hf download facebook/sam3
-```
+**Clusters.** All three models load from `data/checkpoints/`, so compute nodes need no
+internet access and no Hugging Face login. Copy the folder there, or pass another
+location (`--checkpoint`, `--dino-checkpoint`, `model:` in `configs/instances.yaml`).
 
 ### Geometry (A): cameras and depth from video
 
@@ -157,9 +167,141 @@ This picks 48 evenly spaced keyframes and writes `frames/<id>.png` (at the model
 resolution, 518 px wide), `geometry.npz` (cameras, depth, confidence; format and
 conventions in `src/real2proc/io/geometry.py`) and `points.ply` (fused point cloud, for
 checking in MeshLab). Defaults are in `configs/geometry.yaml`. Depth and translations
-are in VGGT's arbitrary units; metric scale and gravity are not estimated yet.
+are in VGGT's arbitrary units until `run_scale.py` (below) sets the scale.
 
-### Not yet covered
+### Instances (B): objects from video with SAM 3
 
-SAM 3 (instances) is not integrated yet; its install steps will be added with that
-module.
+Needs stage A's output for the same video and the SAM 3 checkpoint:
+
+```bash
+pip install -e ".[instances]"
+
+python scripts/run_instances.py outputs/scenes/kitchen --video video.mp4
+```
+
+SAM 3 detects and tracks the text prompts in `configs/instances.yaml` (one or more per
+Infinigen generator, plus look-alikes to ignore) on every 2nd video frame. Tracks of the
+same object are merged, each object's category is voted over all frames, and a door
+whose mask lies inside a cabinet's (or a fridge's, an oven's ..) in most keyframes is
+dropped: SAM 3 finds cabinet doors as "door", and a room door is never inside another
+object (`embedded` in the config; dropped objects are listed in `instances.json`). The
+scene directory gets `instances.json`, `masks.npz` (keyframe masks aligned with
+`geometry.npz`; format in `src/real2proc/io/instances.py`), RGBA crops in `crops/<id>/`
+and object point clouds in `points/<id>.ply`.
+
+### Scale and gravity
+
+After stage B (doors and fridges of standard height are the main scale cues):
+
+```bash
+python scripts/run_scale.py outputs/scenes/kitchen --ply
+python scripts/run_scale.py outputs/scenes/kitchen --known door=2.10 --force  # measured
+```
+
+Gravity comes from the floor plane (else the walls, else the camera orientation). The
+scale, in metres per VGGT unit, is the weighted median of guesses from the camera
+height above the floor, the floor-to-ceiling height and object heights
+(`configs/scale.yaml`). `--known <generator or object id>=<metres>` gives a height you
+measured, which outweighs every prior. `--scale` sets the scale outright. This fills
+`scale` and `gravity` in `geometry.npz`; cameras, depth and stage B's outputs stay in
+model units. Every guess and the planes found go to `scale.json`. The script warns
+when walls lean under the estimated gravity (a warped reconstruction) or when the
+guesses disagree. `--ply` writes `points_upright.ply`: metres, +z up, floor at z = 0.
+
+### Room
+
+After `run_scale.py` (and stage B, whose objects are masked out):
+
+```bash
+python scripts/run_room.py outputs/scenes/kitchen --ply
+```
+
+The room is a box, in metres with +z up and the floor at z = 0. Its walls are planes
+fitted to the scan with every object removed, snapped to a rectangle; on each side the
+outermost wall wins (inner planes are furniture). A side the video never saw is closed
+just past everything seen and the cameras. The ceiling is the scan's, else 2.6 m. The
+room type (Infinigen's: `kitchen` if a fridge, oven etc. was found, else
+`living-room`) picks the materials. Objects found as doors or windows are placed in
+their wall when they are in one (within 15 cm of its plane): the opening is measured
+by casting their masks onto the wall, and a door must reach the floor and be
+door-sized. Cabinet doors stand in front of the wall and are listed as rejected, with
+the reason. The wall, floor and ceiling materials are the Infinigen (class, seed) that
+look most like crops of those surfaces in the keyframes: the class by DINOv2 features
+(smooth plaster, tiles, wood), then its seed by colour. They are matched against a
+library of Infinigen renders that is built in `data/room_materials/` on first use
+(about 2 minutes); a surface the video shows too little of keeps Infinigen's random
+pick. `--no-materials` skips this. Writes `room.json` (format in
+`src/real2proc/io/room.py`), which assembly turns into an Infinigen floor plan
+(`PredefinedFloorPlanSolver`). `--ply` writes `room.ply`, the room's inside, to open
+with `points_upright.ply`. Settings in `configs/room.yaml`.
+
+### Inverse (C) on a scene
+
+After stage B, with a trained C1 checkpoint (`checkpoint:` in `configs/inverse.yaml`):
+
+```bash
+python scripts/run_inverse.py outputs/scenes/kitchen --export
+```
+
+Every object's crops go through the model (8 samples per crop by default); the
+prediction is the sample closest to all the others. Objects of generators the model was
+not trained on are skipped and listed. Writes `params.json` (generator, params and seed
+per object; format in `src/real2proc/io/programs.py`). `--export` builds each predicted
+asset in Blender and exports it to `assets/<id>/` (URDF by default).
+
+### Placement (D)
+
+After `run_scale.py` and `run_inverse.py --export`:
+
+```bash
+python scripts/run_placement.py outputs/scenes/kitchen --ply
+```
+
+Per object, in metres with +z up and the floor at z = 0: an upright box around its
+points gives a first yaw, position and size; the exported asset's mesh (URDF, every
+joint closed) is then fitted to the points by ICP from four quarter turns, solving for
+yaw, position and per-axis stretch. Objects touching the floor stay on it; others rest
+on their lowest seen point. Writes `placements.json` (a 4x4 per object plus fit
+quality; format in `src/real2proc/io/placements.py`); a stretch far from 1 means stage
+C got the size wrong, and `AMBIGUOUS` means another turn fits almost as well. `--ply`
+writes `placed.ply`, the placed assets, to open in MeshLab with `points_upright.ply`
+(`run_scale.py --ply`). Settings in `configs/placement.yaml`.
+
+### Assembly (E)
+
+After placement:
+
+```bash
+python scripts/run_assembly.py outputs/scenes/kitchen
+```
+
+Writes, in metres with +z up and the floor at z = 0:
+
+- `scene.json`: the scene program. Per object its generator, seed, params, pose and
+  stretch, and how sure each stage was (format in `src/real2proc/io/scene.py`).
+- `sim/<id>/`: each object's URDF with stage D's stretch built in (meshes, joints,
+  prismatic limits and inertials stretched exactly). Its pose is in `scene.json`.
+- `scene.glb`: the textured meshes and the room (inward-facing, so see-through from
+  outside), for any viewer.
+- `scene.blend`: every asset rebuilt live by Infinigen from its params, editable,
+  named `obj_<id>_<generator>`, joints closed, inside Infinigen's walls, floor,
+  ceiling and skirting boards for `room.json` (the ceiling is hidden in the viewport;
+  it still renders), with the materials `room.json` picked. Doors and windows found
+  in the walls are cut through them (and the skirting) and filled with the stage C
+  asset of that object, stretched to the opening, instead of its stage D placement.
+- `sim/room.urdf`: the room as static slabs, with holes for the doors and windows.
+
+Without `room.json` (no `run_room.py`) there is a plain floor instead of the room.
+
+`--formats glb` skips the (slower) `.blend`. Settings in `configs/assembly.yaml`.
+
+### Whole pipeline
+
+```bash
+python scripts/run_pipeline.py kitchen.mp4 -o outputs/scenes/kitchen --known door=2.03
+python scripts/run_pipeline.py -o outputs/scenes/kitchen --from placement --force
+```
+
+Runs geometry, instances, scale, room, inverse (with `--export`), placement and
+assembly in order, skipping stages whose output exists. `--from` / `--to` choose a range, `--force`
+reruns it, and `--known` / `--scale` / `--camera-height` go to `run_scale.py`.

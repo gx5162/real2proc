@@ -33,3 +33,22 @@ def load_dinov2(
     model = torch.hub.load(str(repo), arch, source="local", pretrained=False, verbose=False)
     model.load_state_dict(torch.load(checkpoint, map_location="cpu", weights_only=True))
     return model.eval()
+
+
+class Dino:
+    """Frozen DINOv2 ViT-B/14: [B, 3, 224, 224] -> patch tokens [B, 256, 768]."""
+
+    def __init__(self, device: str, checkpoint: str | Path = DEFAULT_CHECKPOINT):
+        self.device = device
+        self.model = load_dinov2("dinov2_vitb14", checkpoint).to(device)
+        for p in self.model.parameters():
+            p.requires_grad_(False)
+
+    def __call__(self, images):
+        import torch
+
+        with (
+            torch.no_grad(),
+            torch.autocast("cuda", dtype=torch.bfloat16, enabled=self.device.startswith("cuda")),
+        ):
+            return self.model.get_intermediate_layers(images)[0].float()

@@ -1,0 +1,42 @@
+# Scale and gravity (scripts/run_scale.py): settings for real2proc.geometry.scale.
+# Sizes are in metres; std is how far real rooms typically vary from the size.
+
+# scene points for plane fitting: keep this fraction of pixels by depth confidence,
+# subsample to max_points
+conf_keep: 0.5
+max_points: 100000
+# a point is on a plane if within this fraction of the median scene depth (~4 cm
+# at 2.5 m); planes smaller than min_plane_frac of the points are ignored
+plane_threshold: 0.015
+min_plane_frac: 0.03
+max_planes: 8
+ransac_iterations: 300
+
+# gravity: a floor's normal must be within max_floor_tilt degrees of the camera-based
+# guess (phones are held roughly upright); a wall's at least min_wall_angle away
+max_floor_tilt: 35
+min_wall_angle: 60
+
+# scale: each of these, measured in the scene, gives one guess of metres per unit
+camera_height: [1.40, 0.15]  # handheld phone above the floor (--camera-height overrides)
+ceiling_height: [2.50, 0.20]  # floor to ceiling
+# heights along gravity of stage B objects with a standard size (generator names).
+# on_floor: the object must reach down to the floor plane, when one is found; that
+# rejects doors whose bottom is cut off or hidden.
+objects:
+  door: {height: 2.03, std: 0.06, on_floor: true}
+  refrigerator: {height: 1.75, std: 0.15, on_floor: true}
+  dishwasher: {height: 0.86, std: 0.04, on_floor: true}
+  oven: {height: 0.90, std: 0.06, on_floor: true}
+# object bottom within this fraction of its height of the floor counts as on it
+contact_tol: 0.1
+# a keyframe box within this many pixels of the top / bottom edge is cut off
+border_px: 3
+# relative std of a height you measured yourself (--known door=2.10)
+known_std: 0.01
+
+# warnings (printed and in scale.json): walls leaning more than this many degrees under
+# the estimated gravity; a used scale cue off from the result by more than this
+# (|log ratio|, 0.15 ~ 15%)
+max_wall_tilt: 5
+max_disagreement: 0.15

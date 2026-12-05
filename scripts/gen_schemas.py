@@ -1,4 +1,5 @@
-"""Generate the parameter schemas of Infinigen sim generators (procgen/schemas/*.json).
+"""Generate the parameter schemas of the generators (procgen/schemas/*.json): Infinigen's
+sim objects and the static assets in autoschema.STATIC_GENERATORS.
 
     python scripts/gen_schemas.py                    # all generators, 100 seeds
     python scripts/gen_schemas.py -n toaster oven -k 300
@@ -14,11 +15,9 @@ from real2proc.procgen import autoschema
 
 
 def main():
-    from infinigen.assets.sim_objects.mapping import OBJECT_CLASS_MAP
-
-    default = sorted(OBJECT_CLASS_MAP)
+    names = autoschema.all_names()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
-    ap.add_argument("-n", "--names", nargs="+", default=default, choices=sorted(OBJECT_CLASS_MAP))
+    ap.add_argument("-n", "--names", nargs="+", default=names, choices=names)
     ap.add_argument("-k", "--seeds", type=int, default=100)
     args = ap.parse_args()
 

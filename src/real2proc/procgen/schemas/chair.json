@@ -1,0 +1,575 @@
+{
+ "schema": {
+  "name": "chair",
+  "params": [
+   {
+    "type": "Continuous",
+    "name": "arm_height",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.6,
+    "high": 1.0
+   },
+   {
+    "type": "Continuous",
+    "name": "arm_mid",
+    "conditional": false,
+    "fixed": false,
+    "low": -0.03,
+    "high": 0.03
+   },
+   {
+    "type": "Continuous",
+    "name": "arm_mid_2",
+    "conditional": false,
+    "fixed": false,
+    "low": -0.03,
+    "high": 0.09
+   },
+   {
+    "type": "Continuous",
+    "name": "arm_mid_3",
+    "conditional": false,
+    "fixed": false,
+    "low": -0.09,
+    "high": 0.03
+   },
+   {
+    "type": "Vector",
+    "name": "arm_profile",
+    "conditional": false,
+    "fixed": false,
+    "size": 2,
+    "low": 0.1,
+    "high": 3.0,
+    "integer": false,
+    "max_size": 2
+   },
+   {
+    "type": "Continuous",
+    "name": "arm_thickness",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.04,
+    "high": 0.06
+   },
+   {
+    "type": "Continuous",
+    "name": "arm_y",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.8,
+    "high": 1.0
+   },
+   {
+    "type": "Continuous",
+    "name": "arm_z",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.3,
+    "high": 0.6
+   },
+   {
+    "type": "Continuous",
+    "name": "back_height",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.4,
+    "high": 0.5
+   },
+   {
+    "type": "Continuous",
+    "name": "back_partial_scale",
+    "conditional": false,
+    "fixed": false,
+    "low": 1.0,
+    "high": 1.4
+   },
+   {
+    "type": "Continuous",
+    "name": "back_profile[0]",
+    "conditional": true,
+    "fixed": false,
+    "low": 0.4,
+    "high": 0.8
+   },
+   {
+    "type": "Continuous",
+    "name": "back_profile[0]_2",
+    "conditional": true,
+    "fixed": false,
+    "low": 0.8,
+    "high": 0.9
+   },
+   {
+    "type": "Continuous",
+    "name": "back_thickness",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.04,
+    "high": 0.05
+   },
+   {
+    "type": "Categorical",
+    "name": "back_type",
+    "conditional": false,
+    "fixed": false,
+    "choices": [
+     "horizontal-bar",
+     "partial",
+     "vertical-bar",
+     "whole"
+    ],
+    "weights": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "labels": []
+   },
+   {
+    "type": "Integer",
+    "name": "back_vertical_cuts",
+    "conditional": false,
+    "fixed": false,
+    "low": 1,
+    "high": 3
+   },
+   {
+    "type": "Continuous",
+    "name": "back_x_offset",
+    "conditional": true,
+    "fixed": false,
+    "low": -0.1,
+    "high": 0.15
+   },
+   {
+    "type": "Continuous",
+    "name": "back_y_offset",
+    "conditional": true,
+    "fixed": false,
+    "low": 0.1,
+    "high": 0.25
+   },
+   {
+    "type": "Continuous",
+    "name": "cond_l107",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.0,
+    "high": 1.0
+   },
+   {
+    "type": "Continuous",
+    "name": "cond_l116",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.0,
+    "high": 1.0
+   },
+   {
+    "type": "Continuous",
+    "name": "cond_l117",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.0,
+    "high": 1.0
+   },
+   {
+    "type": "Continuous",
+    "name": "cond_l52",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.0,
+    "high": 1.0
+   },
+   {
+    "type": "Continuous",
+    "name": "cond_l53",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.0,
+    "high": 1.0
+   },
+   {
+    "type": "Continuous",
+    "name": "has_arm",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.0,
+    "high": 1.0
+   },
+   {
+    "type": "Continuous",
+    "name": "has_leg_x_bar",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.0,
+    "high": 1.0
+   },
+   {
+    "type": "Continuous",
+    "name": "has_leg_y_bar",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.0,
+    "high": 1.0
+   },
+   {
+    "type": "Continuous",
+    "name": "is_leg_round",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.0,
+    "high": 1.0
+   },
+   {
+    "type": "Continuous",
+    "name": "is_seat_round",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.0,
+    "high": 1.0
+   },
+   {
+    "type": "Continuous",
+    "name": "is_seat_subsurf",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.0,
+    "high": 1.0
+   },
+   {
+    "type": "Continuous",
+    "name": "leg_height",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.45,
+    "high": 0.5
+   },
+   {
+    "type": "Continuous",
+    "name": "leg_offset_bar[0]",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.2,
+    "high": 0.4
+   },
+   {
+    "type": "Continuous",
+    "name": "leg_offset_bar[1]",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.6,
+    "high": 0.8
+   },
+   {
+    "type": "Continuous",
+    "name": "leg_thickness",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.04,
+    "high": 0.06
+   },
+   {
+    "type": "Categorical",
+    "name": "leg_type",
+    "conditional": false,
+    "fixed": false,
+    "choices": [
+     0,
+     1,
+     2,
+     3
+    ],
+    "weights": [
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "labels": [
+     "vertical",
+     "straight",
+     "up-curved",
+     "down-curved"
+    ]
+   },
+   {
+    "type": "Continuous",
+    "name": "leg_x_offset",
+    "conditional": true,
+    "fixed": false,
+    "low": 0.05,
+    "high": 0.2
+   },
+   {
+    "type": "Vector",
+    "name": "leg_y_offset",
+    "conditional": true,
+    "fixed": false,
+    "size": 2,
+    "low": 0.05,
+    "high": 0.2,
+    "integer": false,
+    "max_size": 2
+   },
+   {
+    "type": "Continuous",
+    "name": "limb_profile",
+    "conditional": false,
+    "fixed": false,
+    "low": 1.5,
+    "high": 2.5
+   },
+   {
+    "type": "Categorical",
+    "name": "limb_surface_gen_class",
+    "conditional": false,
+    "fixed": false,
+    "choices": [
+     "BrushedMetal",
+     "GalvanizedMetal",
+     "GrainedMetal",
+     "HammeredMetal",
+     "Wood",
+     "GlassVolume",
+     "PlasticRough",
+     "BrushedBlackMetal",
+     "BlackPlywood"
+    ],
+    "weights": [
+     0.07692307692307707,
+     0.07692307692307707,
+     0.07692307692307707,
+     0.07692307692307707,
+     0.07692307692307707,
+     0.07692307692307707,
+     0.07692307692307707,
+     0.23076923076923103,
+     0.23076923076923103
+    ],
+    "labels": []
+   },
+   {
+    "type": "Vector",
+    "name": "locs",
+    "conditional": true,
+    "fixed": false,
+    "size": null,
+    "low": 1.0,
+    "high": 2.0,
+    "integer": false,
+    "max_size": 3
+   },
+   {
+    "type": "Continuous",
+    "name": "lowest",
+    "conditional": true,
+    "fixed": false,
+    "low": 0.0,
+    "high": 0.4
+   },
+   {
+    "type": "Integer",
+    "name": "n_cuts",
+    "conditional": true,
+    "fixed": false,
+    "low": 2,
+    "high": 3
+   },
+   {
+    "type": "Categorical",
+    "name": "panel_surface",
+    "conditional": true,
+    "fixed": false,
+    "choices": [
+     "PlasticRough",
+     "Wood"
+    ],
+    "weights": [
+     0.49999999999999956,
+     0.49999999999999956
+    ],
+    "labels": []
+   },
+   {
+    "type": "Continuous",
+    "name": "profile_shape_factor",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.0,
+    "high": 0.4
+   },
+   {
+    "type": "Continuous",
+    "name": "ratio",
+    "conditional": true,
+    "fixed": false,
+    "low": 0.5,
+    "high": 0.75
+   },
+   {
+    "type": "Continuous",
+    "name": "seat_back",
+    "conditional": true,
+    "fixed": false,
+    "low": 0.7,
+    "high": 1.0
+   },
+   {
+    "type": "Continuous",
+    "name": "seat_front",
+    "conditional": false,
+    "fixed": false,
+    "low": 1.0,
+    "high": 1.2
+   },
+   {
+    "type": "Continuous",
+    "name": "seat_mid",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.7,
+    "high": 0.8
+   },
+   {
+    "type": "Continuous",
+    "name": "seat_mid_x",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.91594376321038,
+    "high": 1.0
+   },
+   {
+    "type": "Continuous",
+    "name": "seat_mid_z",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.0,
+    "high": 0.5
+   },
+   {
+    "type": "Continuous",
+    "name": "size",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.38,
+    "high": 0.45
+   },
+   {
+    "type": "Continuous",
+    "name": "smoothness",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.0,
+    "high": 1.0
+   },
+   {
+    "type": "Categorical",
+    "name": "surface_gen_class",
+    "conditional": false,
+    "fixed": false,
+    "choices": [
+     "PlasticRough",
+     "Wood"
+    ],
+    "weights": [
+     0.5000000000000003,
+     0.5000000000000003
+    ],
+    "labels": []
+   },
+   {
+    "type": "Continuous",
+    "name": "thickness",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.04,
+    "high": 0.08
+   },
+   {
+    "type": "Continuous",
+    "name": "width",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.4,
+    "high": 0.5
+   },
+   {
+    "type": "Continuous",
+    "name": "z_height",
+    "conditional": true,
+    "fixed": false,
+    "low": 0.20295304268143605,
+    "high": 0.7951258392082132
+   },
+   {
+    "type": "Continuous",
+    "name": "z_height_2",
+    "conditional": true,
+    "fixed": false,
+    "low": 0.20295304268143605,
+    "high": 0.7951258392082132
+   }
+  ]
+ },
+ "sites": {
+  "width": "__init__:49:25",
+  "size": "__init__:50:24",
+  "thickness": "__init__:51:29",
+  "cond_l52": "__init__:52:56",
+  "cond_l53": "__init__:53:50",
+  "seat_back": "__init__:53:29",
+  "seat_mid": "__init__:54:28",
+  "seat_mid_x": "__init__:55:30",
+  "seat_mid_z": "__init__:58:30",
+  "seat_front": "__init__:59:30",
+  "is_seat_round": "__init__:60:33",
+  "is_seat_subsurf": "__init__:61:35",
+  "leg_thickness": "__init__:63:33",
+  "limb_profile": "__init__:64:32",
+  "leg_height": "__init__:65:30",
+  "back_height": "__init__:66:31",
+  "is_leg_round": "__init__:67:32",
+  "leg_type": "__init__:68:28",
+  "has_leg_x_bar": "__init__:77:33",
+  "has_leg_y_bar": "__init__:78:33",
+  "leg_offset_bar[0]": "__init__:79:34",
+  "leg_offset_bar[1]": "__init__:79:53",
+  "has_arm": "__init__:81:27",
+  "arm_thickness": "__init__:82:33",
+  "arm_height": "__init__:83:51",
+  "arm_y": "__init__:84:25",
+  "arm_z": "__init__:85:25",
+  "arm_mid": "__init__:87:17",
+  "arm_mid_2": "__init__:87:39",
+  "arm_mid_3": "__init__:87:61",
+  "arm_profile": "__init__:89:31",
+  "back_thickness": "__init__:91:34",
+  "back_type": "__init__:92:29",
+  "back_vertical_cuts": "__init__:94:38",
+  "back_partial_scale": "__init__:95:38",
+  "limb_surface_gen_class": "__init__:97:37",
+  "surface_gen_class": "__init__:101:32",
+  "cond_l107": "__init__:107:15",
+  "cond_l116": "__init__:116:35",
+  "cond_l117": "__init__:117:37",
+  "leg_x_offset": "__init__:124:12>post_init:134:49",
+  "leg_y_offset": "__init__:124:12>post_init:135:48",
+  "back_x_offset": "__init__:124:12>post_init:136:50",
+  "back_y_offset": "__init__:124:12>post_init:137:49",
+  "z_height_2": "create_asset:179:21>make_leg_decors:309:42",
+  "smoothness": "create_asset:182:21>make_back_decors:329:21",
+  "profile_shape_factor": "create_asset:182:21>make_back_decors:330:31",
+  "panel_surface": "__init__:110:37",
+  "back_profile[0]": "__init__:124:12>post_init:141:42",
+  "z_height": "create_asset:179:21>make_leg_decors:297:42",
+  "n_cuts": "__init__:124:12>post_init:143:29",
+  "locs": "__init__:124:12>post_init:144:27",
+  "ratio": "__init__:124:12>post_init:146:28",
+  "lowest": "__init__:124:12>post_init:153:29",
+  "back_profile[0]_2": "__init__:124:12>post_init:156:42"
+ }
+}

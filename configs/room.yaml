@@ -1,0 +1,92 @@
+# Room stage (scripts/run_room.py): settings for real2proc.room.layout. Distances in
+# metres, in the upright frame (+z up, floor at z = 0); angles in degrees.
+
+# scene points, every stage B object removed: keep this fraction of pixels by depth
+# confidence, subsample to max_points
+conf_keep: 0.5
+max_points: 100000
+
+# planes (sequential RANSAC): a point within plane_threshold is on the plane; planes
+# with fewer than min_plane_frac of the points are ignored
+plane_threshold: 0.04
+min_plane_frac: 0.01
+max_planes: 12
+ransac_iterations: 500
+
+# scans warp, so a wall may lean up to max_wall_tilt from vertical and run up to
+# snap_tol off the room's axes; a ceiling is within max_ceiling_tilt of horizontal
+max_wall_tilt: 30
+snap_tol: 20
+max_ceiling_tilt: 15
+
+# a wall is at least min_wall_dist past every camera on its side
+min_wall_dist: 0.3
+
+# a side with no wall in the scan: its wall goes unseen_margin past the
+# unseen_percentile of everything seen that way, and camera_clearance past every camera
+unseen_percentile: 99.0
+unseen_margin: 0.3
+camera_clearance: 0.5
+
+# no ceiling in the scan: default_height, raised to ceiling_clearance above the cameras
+# and up to the height_percentile of the points (a ceiling must also be at least
+# ceiling_clearance above the cameras)
+default_height: 2.6
+ceiling_clearance: 0.3
+height_percentile: 99.0
+
+# Infinigen room type (picks wall / floor materials): the first type with any of its
+# generators among the stage B objects; else default_type. Types: living-room, kitchen,
+# bedroom, bathroom, dining-room.
+room_types:
+  kitchen: [refrigerator, oven, dishwasher, stovetop, microwave, toaster]
+default_type: living-room
+
+seed: 0
+
+# doors and windows in the walls (real2proc.room.openings)
+openings:
+  # on a wall: the object's points are at most this far in front of it (median); a
+  # cabinet door stands further out
+  on_wall_tol: 0.15
+  min_points: 50
+  # the opening is measured by casting every pixel_stride-th mask pixel onto the wall,
+  # between these percentiles of the hits
+  pixel_stride: 2
+  min_hits: 50
+  low_percentile: 2.0
+  high_percentile: 98.0
+  # a door reaches within door_floor_tol of the floor, is door_min_height tall and
+  # door_width wide; a window is window_min_size each way
+  door_floor_tol: 0.25
+  door_min_height: 1.5
+  door_width: [0.5, 1.6]
+  window_min_size: 0.3
+
+# wall / floor / ceiling materials from the keyframes (real2proc.room.materials)
+materials:
+  enabled: true
+  # renders of Infinigen's room materials, built here on first use: seeds per class,
+  # size (pixels) and Cycles samples
+  library: data/room_materials
+  seeds: 32
+  render_size: 128
+  render_samples: 16
+  # pixels: floor up to floor_tol above z = 0; wall within wall_tol of a seen wall's
+  # plane, edge_margin away from floor and ceiling; ceiling within floor_tol of it
+  floor_tol: 0.1
+  wall_tol: 0.08
+  edge_margin: 0.3
+  # crops: crop_px squares at least min_cover one surface, per_frame per keyframe,
+  # max_crops per surface; fewer than min_crops leaves the surface to Infinigen
+  crop_px: 96
+  min_cover: 0.9
+  per_frame: 2
+  max_crops: 16
+  min_crops: 2
+  # the class whose renders are closest in DINOv2 features wins; then its seed by
+  # score = DINOv2 cosine - chroma_weight * chromaticity difference
+  #         - light_weight * |log brightness ratio|
+  chroma_weight: 5.0
+  light_weight: 0.3
+  device: cuda

@@ -1,0 +1,101 @@
+{
+ "schema": {
+  "name": "desk",
+  "params": [
+   {
+    "type": "Continuous",
+    "name": "dimensions[0]",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.5,
+    "high": 0.75
+   },
+   {
+    "type": "Continuous",
+    "name": "dimensions[1]",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.8,
+    "high": 2.0
+   },
+   {
+    "type": "Continuous",
+    "name": "dimensions[2]",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.6,
+    "high": 0.8
+   },
+   {
+    "type": "Continuous",
+    "name": "leg_dist",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.035,
+    "high": 0.07
+   },
+   {
+    "type": "Categorical",
+    "name": "leg_material",
+    "conditional": false,
+    "fixed": false,
+    "choices": [
+     0,
+     1
+    ],
+    "weights": [
+     1.0,
+     1.0
+    ],
+    "labels": [
+     "white",
+     "black"
+    ]
+   },
+   {
+    "type": "Continuous",
+    "name": "leg_radius",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.01,
+    "high": 0.025
+   },
+   {
+    "type": "Continuous",
+    "name": "thickness",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.01,
+    "high": 0.03
+   },
+   {
+    "type": "Categorical",
+    "name": "top_material",
+    "conditional": false,
+    "fixed": false,
+    "choices": [
+     0,
+     1
+    ],
+    "weights": [
+     1.0,
+     1.0
+    ],
+    "labels": [
+     "white",
+     "black_wood"
+    ]
+   }
+  ]
+ },
+ "sites": {
+  "dimensions[0]": "create_asset:387:21>get_asset_params:331:17>sample_params:399:32",
+  "dimensions[1]": "create_asset:387:21>get_asset_params:331:17>sample_params:399:52",
+  "dimensions[2]": "create_asset:387:21>get_asset_params:331:17>sample_params:399:69",
+  "top_material": "create_asset:387:21>get_asset_params:339:37",
+  "leg_material": "create_asset:387:21>get_asset_params:341:37",
+  "leg_radius": "create_asset:387:21>get_asset_params:343:35",
+  "leg_dist": "create_asset:387:21>get_asset_params:345:33",
+  "thickness": "create_asset:387:21>get_asset_params:347:34"
+ }
+}

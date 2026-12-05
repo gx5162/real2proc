@@ -27,23 +27,11 @@ from real2proc.inverse.data.objects import (
     load_generators,
 )
 from real2proc.inverse.dino import DEFAULT_CHECKPOINT as DINO_CHECKPOINT
-from real2proc.inverse.dino import load_dinov2
+from real2proc.inverse.dino import Dino
 from real2proc.inverse.dipcg.diffusion import create_diffusion
 from real2proc.inverse.dipcg.models import DiT_models
 from real2proc.inverse.dipcg.utils.train_utils import requires_grad, update_ema
-
-
-class Dino:
-    """Frozen DINOv2 ViT-B/14; [B, 3, 224, 224] -> patch tokens [B, 256, 768]."""
-
-    def __init__(self, device, checkpoint=DINO_CHECKPOINT):
-        self.model = load_dinov2("dinov2_vitb14", checkpoint).to(device)
-        requires_grad(self.model, False)
-
-    @torch.no_grad()
-    def __call__(self, images):
-        with torch.autocast("cuda", dtype=torch.bfloat16):
-            return self.model.get_intermediate_layers(images)[0].float()
+from real2proc.inverse.predict import sample
 
 
 def _mae(a, b, mask):
@@ -67,17 +55,7 @@ def evaluate(model, diffusion, dino, ds, device, per_generator=8, seed=0):
         images = torch.from_numpy(np.stack([it["image"] for it in items])).to(device)
         x = np.stack([it["x"] for it in items])
         m = np.stack([it["x_mask"] for it in items])
-        y = dino(images)
-        g = torch.full((len(items),), gid, device=device)
-        noise = torch.randn(len(items), 1, x.shape[1], device=device)
-        kwargs = {"y": y, "generator": g}
-        pred = (
-            diffusion.p_sample_loop(
-                model, noise.shape, noise, clip_denoised=True, model_kwargs=kwargs, device=device
-            )[:, 0]
-            .cpu()
-            .numpy()
-        )
+        pred = sample(model, diffusion, dino(images), gid, x.shape[1])
         others = np.stack([ds[int(j)]["x"] for j in rng.choice(idx_all, len(items))])
         enc = ParamEncoding(SCHEMAS[name])
         for p in pred:  # every sampled vector decodes to valid params
@@ -170,8 +148,11 @@ def main():
                 log.flush()
             if step >= args.steps:
                 break
+    # generators: ids, dims and encoding fingerprints the model was built for; trained:
+    # the ones it saw data of (inverse.predict refuses the others and changed schemas)
     ckpt = {"model": model.state_dict(), "ema": ema.state_dict(), "args": vars(args),
-            "generator_dims": dims}  # fmt: skip
+            "generator_dims": dims, "generators": load_generators(args.data),
+            "trained": train.generators}  # fmt: skip
     torch.save(ckpt, out / "last.pt")
     print(f"saved {out / 'last.pt'}", flush=True)
 

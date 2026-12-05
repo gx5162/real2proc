@@ -16,7 +16,8 @@ from real2proc.procgen.schema import SCHEMAS
 # full (collision) exports + simulation for two generators (hinge and slider joints);
 # every generator gets the kinematic comparison against Infinigen's own export
 SIM_NAMES = ["cabinet", "drawer"]
-ALL_NAMES = sorted(GENERATORS)
+ALL_NAMES = sorted(n for n, g in GENERATORS.items() if not g.static)  # articulated
+STATIC_NAMES = ["bed", "dining_table"]  # one link, no joints (procgen.export.export_static)
 PARAM_SEEDS = (3, 7)
 
 
@@ -161,3 +162,77 @@ def test_export_is_reproducible(tmp_path):
     paths = [export_asset("drawer", params, tmp_path / f"run{k}", "urdf", seed=5) for k in range(2)]
     texts = [Path(p).read_text() for p in paths]
     assert texts[0] == texts[1]
+
+
+# ---------------------------------------------------------------- static assets
+
+
+@pytest.fixture(scope="module")
+def static_exports(tmp_path_factory):
+    """{(name, fmt): (model path, built asset's bounds)}."""
+    from real2proc.procgen.build import build_asset, face_vertices
+    from tests.test_procgen import _delete
+
+    root = tmp_path_factory.mktemp("static")
+    out = {}
+    for name in STATIC_NAMES:
+        params = sample_params(name, 3)
+        obj = build_asset(name, params, seed=3)
+        co = np.concatenate([_world_verts(o) for o in [obj, *obj.children_recursive]
+                             if o.type == "MESH"])  # fmt: skip
+        _delete(obj)
+        bounds = np.stack([co.min(0), co.max(0)])
+        for fmt in ("urdf", "mjcf"):
+            out[name, fmt] = export_asset(name, params, root / f"{name}_{fmt}", fmt, seed=3), bounds
+    return out
+
+
+def _world_verts(obj):
+    from real2proc.procgen.build import face_vertices
+
+    co, _ = face_vertices(obj)
+    mw = np.array(obj.matrix_world)
+    return co @ mw[:3, :3].T + mw[:3, 3]
+
+
+@pytest.mark.parametrize("name", STATIC_NAMES)
+def test_static_export_is_one_rigid_link(static_exports, name):
+    from real2proc.placement.icp import load_urdf_mesh
+
+    urdf, bounds = static_exports[name, "urdf"]
+    np.testing.assert_allclose(load_urdf_mesh(urdf).bounds, bounds, atol=2e-3)
+    (link, props), = read_inertials(urdf).items()
+    assert link == "link_0" and props.mass > 0
+    assert np.all(np.linalg.eigvalsh(props.inertia) > 0)
+    for fmt in ("urdf", "mjcf"):
+        model = load_model(static_exports[name, fmt][0])
+        assert model.njnt == 0 and not joints(model)
+        assert model.ngeom > 1  # collision pieces
+
+
+@pytest.mark.parametrize("name", STATIC_NAMES)
+def test_static_asset_supports_a_dropped_object(static_exports, name):
+    """A ball dropped over the asset's centre comes to rest on it, not through it."""
+    path, (lo, hi) = static_exports[name, "mjcf"]
+    c = (lo + hi) / 2
+    xml = Path(path).read_text().replace(
+        "</worldbody>",
+        f'<body pos="{c[0]} {c[1]} {hi[2] + 0.3}"><freejoint/>'
+        '<geom type="sphere" size="0.05" mass="1"/></body></worldbody>',
+    )
+    drop = Path(path).with_name("drop.xml")
+    drop.write_text(xml)
+    model = mujoco.MjModel.from_xml_path(str(drop))
+    data = mujoco.MjData(model)
+    for _ in range(2000):
+        mujoco.mj_step(model, data)
+    assert lo[2] + 0.1 < data.qpos[2] < hi[2] + 0.3  # held above the asset's bottom
+    assert abs(data.qvel[2]) < 1e-2  # resting vertically (may roll on a curved top)
+
+
+def test_static_export_is_reproducible_and_refuses_usd(tmp_path):
+    params = sample_params("desk", 5)
+    paths = [export_asset("desk", params, tmp_path / f"run{k}", "urdf", seed=5) for k in range(2)]
+    assert Path(paths[0]).read_text() == Path(paths[1]).read_text()
+    with pytest.raises(ValueError, match="static"):
+        export_asset("desk", params, tmp_path / "usd", "usd", seed=5)

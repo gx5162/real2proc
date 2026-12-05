@@ -1,0 +1,330 @@
+{
+ "schema": {
+  "name": "office_chair",
+  "params": [
+   {
+    "type": "Continuous",
+    "name": "joint_height",
+    "conditional": true,
+    "fixed": false,
+    "low": 0.5,
+    "high": 0.8
+   },
+   {
+    "type": "Continuous",
+    "name": "leg_curve_ctrl_pts[0]",
+    "conditional": true,
+    "fixed": false,
+    "low": 0.1,
+    "high": 0.2
+   },
+   {
+    "type": "Continuous",
+    "name": "leg_curve_ctrl_pts[1]",
+    "conditional": true,
+    "fixed": false,
+    "low": 0.1,
+    "high": 0.2
+   },
+   {
+    "type": "Continuous",
+    "name": "leg_curve_ctrl_pts[2]",
+    "conditional": true,
+    "fixed": false,
+    "low": 0.2,
+    "high": 0.3
+   },
+   {
+    "type": "Continuous",
+    "name": "leg_diameter",
+    "conditional": true,
+    "fixed": false,
+    "low": 0.3512243189651807,
+    "high": 0.5385772665488319
+   },
+   {
+    "type": "Continuous",
+    "name": "leg_diameter_2",
+    "conditional": true,
+    "fixed": false,
+    "low": 0.03,
+    "high": 0.05
+   },
+   {
+    "type": "Categorical",
+    "name": "leg_style",
+    "conditional": false,
+    "fixed": false,
+    "choices": [
+     0,
+     1
+    ],
+    "weights": [
+     1.0,
+     1.0
+    ],
+    "labels": [
+     "single_stand",
+     "wheeled"
+    ]
+   },
+   {
+    "type": "Continuous",
+    "name": "material_params/cond_l94",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.0,
+    "high": 1.0
+   },
+   {
+    "type": "Continuous",
+    "name": "material_params/cond_l95",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.0,
+    "high": 1.0
+   },
+   {
+    "type": "Categorical",
+    "name": "material_params/leg_material",
+    "conditional": false,
+    "fixed": false,
+    "choices": [
+     "BrushedMetal",
+     "GalvanizedMetal",
+     "GrainedMetal",
+     "HammeredMetal",
+     "Wood",
+     "GlassVolume",
+     "PlasticRough",
+     "BrushedBlackMetal",
+     "BlackPlywood"
+    ],
+    "weights": [
+     0.07692307692307707,
+     0.07692307692307707,
+     0.07692307692307707,
+     0.07692307692307707,
+     0.07692307692307707,
+     0.07692307692307707,
+     0.07692307692307707,
+     0.23076923076923103,
+     0.23076923076923103
+    ],
+    "labels": []
+   },
+   {
+    "type": "Categorical",
+    "name": "material_params/top_material",
+    "conditional": false,
+    "fixed": false,
+    "choices": [
+     "Velvet",
+     "SofaFabric",
+     "Leather"
+    ],
+    "weights": [
+     0.3000000000000002,
+     0.5000000000000003,
+     0.20000000000000015
+    ],
+    "labels": []
+   },
+   {
+    "type": "Categorical",
+    "name": "parameters.leg_ngon",
+    "conditional": false,
+    "fixed": false,
+    "choices": [
+     0,
+     1
+    ],
+    "weights": [
+     1.0,
+     1.0
+    ],
+    "labels": [
+     "4",
+     "32"
+    ]
+   },
+   {
+    "type": "Continuous",
+    "name": "parameters.leg_placement_bottom_relative_scale",
+    "conditional": false,
+    "fixed": false,
+    "low": 1.1,
+    "high": 1.3
+   },
+   {
+    "type": "Continuous",
+    "name": "parameters.top_back_bent",
+    "conditional": false,
+    "fixed": false,
+    "low": -1.0,
+    "high": -0.1
+   },
+   {
+    "type": "Continuous",
+    "name": "parameters.top_back_relative_width",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.6,
+    "high": 0.9
+   },
+   {
+    "type": "Continuous",
+    "name": "parameters.top_front_bent",
+    "conditional": false,
+    "fixed": false,
+    "low": -1.5,
+    "high": -0.4
+   },
+   {
+    "type": "Continuous",
+    "name": "parameters.top_front_relative_width",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.5,
+    "high": 0.8
+   },
+   {
+    "type": "Continuous",
+    "name": "parameters.top_mid_bent",
+    "conditional": false,
+    "fixed": false,
+    "low": -2.4,
+    "high": -0.5
+   },
+   {
+    "type": "Continuous",
+    "name": "parameters.top_mid_pos",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.4,
+    "high": 0.6
+   },
+   {
+    "type": "Continuous",
+    "name": "parameters.top_mid_relative_width",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.5,
+    "high": 0.9
+   },
+   {
+    "type": "Continuous",
+    "name": "parameters.top_seat_bent",
+    "conditional": false,
+    "fixed": false,
+    "low": -1.5,
+    "high": -0.4
+   },
+   {
+    "type": "Continuous",
+    "name": "pole_length",
+    "conditional": true,
+    "fixed": false,
+    "low": 1.6,
+    "high": 2.0
+   },
+   {
+    "type": "Categorical",
+    "name": "pole_number",
+    "conditional": true,
+    "fixed": false,
+    "choices": [
+     0,
+     1
+    ],
+    "weights": [
+     1.0,
+     1.0
+    ],
+    "labels": [
+     "4",
+     "5"
+    ]
+   },
+   {
+    "type": "Continuous",
+    "name": "top_thickness",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.5,
+    "high": 0.7
+   },
+   {
+    "type": "Continuous",
+    "name": "wheel_arc_sweep_angle",
+    "conditional": true,
+    "fixed": false,
+    "low": 120.0,
+    "high": 240.0
+   },
+   {
+    "type": "Continuous",
+    "name": "wheel_rot",
+    "conditional": true,
+    "fixed": false,
+    "low": 0.0,
+    "high": 360.0
+   },
+   {
+    "type": "Continuous",
+    "name": "wheel_width",
+    "conditional": true,
+    "fixed": false,
+    "low": 0.11,
+    "high": 0.15
+   },
+   {
+    "type": "Continuous",
+    "name": "x",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.5,
+    "high": 0.6
+   },
+   {
+    "type": "Continuous",
+    "name": "z",
+    "conditional": false,
+    "fixed": false,
+    "low": 1.0,
+    "high": 1.4
+   }
+  ]
+ },
+ "sites": {
+  "x": "__init__:79:37>sample_parameters:104:16",
+  "z": "__init__:79:37>sample_parameters:105:16",
+  "top_thickness": "__init__:79:37>sample_parameters:110:24",
+  "leg_style": "__init__:79:37>sample_parameters:115:20",
+  "parameters.top_front_relative_width": "__init__:79:37>sample_parameters:120:40",
+  "parameters.top_front_bent": "__init__:79:37>sample_parameters:121:30",
+  "parameters.top_seat_bent": "__init__:79:37>sample_parameters:122:29",
+  "parameters.top_mid_bent": "__init__:79:37>sample_parameters:123:28",
+  "parameters.top_mid_relative_width": "__init__:79:37>sample_parameters:124:38",
+  "parameters.top_back_bent": "__init__:79:37>sample_parameters:125:29",
+  "parameters.top_back_relative_width": "__init__:79:37>sample_parameters:126:39",
+  "parameters.top_mid_pos": "__init__:79:37>sample_parameters:127:27",
+  "parameters.leg_ngon": "__init__:79:37>sample_parameters:132:24",
+  "parameters.leg_placement_bottom_relative_scale": "__init__:79:37>sample_parameters:134:51",
+  "leg_diameter_2": "__init__:79:37>sample_parameters:180:27",
+  "pole_number": "__init__:79:37>sample_parameters:182:26",
+  "joint_height": "__init__:79:37>sample_parameters:183:27",
+  "wheel_arc_sweep_angle": "__init__:79:37>sample_parameters:184:36",
+  "wheel_width": "__init__:79:37>sample_parameters:185:26",
+  "wheel_rot": "__init__:79:37>sample_parameters:186:24",
+  "pole_length": "__init__:79:37>sample_parameters:187:26",
+  "material_params/top_material": "__init__:81:16>get_material_params:87:27",
+  "material_params/leg_material": "__init__:81:16>get_material_params:88:27",
+  "material_params/cond_l94": "__init__:81:16>get_material_params:94:26",
+  "material_params/cond_l95": "__init__:81:16>get_material_params:95:28",
+  "leg_diameter": "__init__:79:37>sample_parameters:140:27",
+  "leg_curve_ctrl_pts[0]": "__init__:79:37>sample_parameters:143:22",
+  "leg_curve_ctrl_pts[1]": "__init__:79:37>sample_parameters:144:22",
+  "leg_curve_ctrl_pts[2]": "__init__:79:37>sample_parameters:145:22"
+ }
+}

@@ -1,0 +1,18 @@
+# Stage E (assembly) on a scene (scripts/run_assembly.py).
+
+# what to write besides scene.json and sim/<id>/ (always written):
+#   glb    scene.glb: the sim meshes with baked textures, for any 3D viewer (seconds)
+#   blend  scene.blend: every asset rebuilt live by Infinigen, editable (a few s each)
+formats: [glb, blend]
+# without room.json (run_room.py): the floor reaches this far (metres) past the
+# outermost object
+floor_margin: 1.0
+
+# with room.json: Infinigen's walls, floor and ceiling around the scene
+room:
+  # picks the wall / floor / ceiling materials among those Infinigen uses for the type
+  seed: 0
+  # metres; walls, floor and ceiling are this thick, outside the room's inside
+  wall_thickness: 0.2
+  # Infinigen skirting boards along the floor and the ceiling
+  skirting: true

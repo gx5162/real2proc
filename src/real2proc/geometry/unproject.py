@@ -92,3 +92,23 @@ def save_ply(path: str | Path, points: np.ndarray, colors: np.ndarray | None = N
     with open(path, "wb") as f:
         f.write(header.encode())
         f.write(data.tobytes())
+
+
+def load_ply(path: str | Path):
+    """Read a .ply written by ``save_ply`` -> (points (P, 3) float32, colors (P, 3) uint8
+    or None)."""
+    with open(path, "rb") as f:
+        header = []
+        while (line := f.readline().decode().strip()) != "end_header":
+            header.append(line)
+        body = f.read()
+    if "format binary_little_endian 1.0" not in header:
+        raise ValueError(f"{path}: only binary little-endian .ply files are supported")
+    count = next(int(h.split()[2]) for h in header if h.startswith("element vertex"))
+    types = {"float": "<f4", "uchar": "u1"}
+    props = [h.split() for h in header if h.startswith("property")]
+    data = np.frombuffer(body, dtype=[(p[2], types[p[1]]) for p in props], count=count)
+    points = np.stack([data["x"], data["y"], data["z"]], axis=1)
+    names = data.dtype.names
+    colors = np.stack([data[c] for c in ("red", "green", "blue")], 1) if "red" in names else None
+    return points, colors

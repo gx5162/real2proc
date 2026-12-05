@@ -1,0 +1,157 @@
+{
+ "schema": {
+  "name": "large_shelf",
+  "params": [
+   {
+    "type": "Continuous",
+    "name": "attach_gap",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.0,
+    "high": 0.05
+   },
+   {
+    "type": "Continuous",
+    "name": "attach_length",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.05,
+    "high": 0.1
+   },
+   {
+    "type": "Continuous",
+    "name": "attach_thickness",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.002,
+    "high": 0.005
+   },
+   {
+    "type": "Continuous",
+    "name": "attach_width",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.01,
+    "high": 0.025
+   },
+   {
+    "type": "Continuous",
+    "name": "bottom_board_y_gap",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.01,
+    "high": 0.05
+   },
+   {
+    "type": "Continuous",
+    "name": "dimensions[0]",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.25,
+    "high": 0.35
+   },
+   {
+    "type": "Continuous",
+    "name": "dimensions[1]",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.3,
+    "high": 2.0
+   },
+   {
+    "type": "Continuous",
+    "name": "dimensions[2]",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.9,
+    "high": 2.0
+   },
+   {
+    "type": "Continuous",
+    "name": "division_board_thickness",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.01,
+    "high": 0.03
+   },
+   {
+    "type": "Categorical",
+    "name": "frame_material",
+    "conditional": false,
+    "fixed": false,
+    "choices": [
+     0,
+     1,
+     2
+    ],
+    "weights": [
+     0.4,
+     0.3,
+     0.3
+    ],
+    "labels": [
+     "white",
+     "black_wood",
+     "wood"
+    ]
+   },
+   {
+    "type": "Continuous",
+    "name": "screw_depth_gap",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.025,
+    "high": 0.06
+   },
+   {
+    "type": "Continuous",
+    "name": "screw_depth_head",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.001,
+    "high": 0.004
+   },
+   {
+    "type": "Continuous",
+    "name": "screw_head_radius",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.001,
+    "high": 0.004
+   },
+   {
+    "type": "Continuous",
+    "name": "screw_width_gap",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.0,
+    "high": 0.02
+   },
+   {
+    "type": "Continuous",
+    "name": "side_board_thickness",
+    "conditional": false,
+    "fixed": false,
+    "low": 0.01,
+    "high": 0.03
+   }
+  ]
+ },
+ "sites": {
+  "dimensions[0]": "create_asset:910:21>get_asset_params:757:17>sample_params:927:12",
+  "dimensions[1]": "create_asset:910:21>get_asset_params:757:17>sample_params:928:12",
+  "dimensions[2]": "create_asset:910:21>get_asset_params:757:17>sample_params:929:12",
+  "side_board_thickness": "create_asset:910:21>get_asset_params:761:53",
+  "bottom_board_y_gap": "create_asset:910:21>get_asset_params:765:43",
+  "division_board_thickness": "create_asset:910:21>get_asset_params:772:16",
+  "screw_depth_head": "create_asset:910:21>get_asset_params:775:41",
+  "screw_head_radius": "create_asset:910:21>get_asset_params:777:42",
+  "screw_width_gap": "create_asset:910:21>get_asset_params:779:40",
+  "screw_depth_gap": "create_asset:910:21>get_asset_params:781:40",
+  "attach_length": "create_asset:910:21>get_asset_params:783:38",
+  "attach_width": "create_asset:910:21>get_asset_params:785:37",
+  "attach_thickness": "create_asset:910:21>get_asset_params:787:41",
+  "attach_gap": "create_asset:910:21>get_asset_params:789:35",
+  "frame_material": "create_asset:910:21>get_asset_params:808:39"
+ }
+}

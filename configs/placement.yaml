@@ -1,0 +1,40 @@
+# Stage D (placement) on a scene (scripts/run_placement.py). Distances in metres, in
+# the upright frame (+z up, floor at z = 0).
+
+# --- first guess: upright box around each object's points (placement/obb.py)
+box:
+  # an object whose lowest points are this close to the floor stands on it
+  floor_tol: 0.08
+  # this percentage of the points may lie outside the box on each side
+  percentile: 1.0
+  yaw_step_deg: 1.0
+  # outlier removal: drop points whose mean distance to their nearest neighbours is
+  # more than max_std robust standard deviations above the median
+  neighbours: 8
+  max_std: 3.0
+
+# --- fit of the asset mesh to the points (placement/icp.py)
+icp:
+  max_points: 4000
+  mesh_samples: 8000
+  iterations: 40
+  # fraction of the worst point matches ignored at each step
+  trim: 0.15
+  # weight of the point-to-point term next to point-to-plane (keeps the mesh from
+  # sliding along a face when only that face was seen)
+  point_weight: 0.1
+  # Levenberg-Marquardt damping, relative to the diagonal
+  damping: 0.001
+  # largest translation per step, metres
+  max_step: 0.1
+  # a point this close to the asset surface counts as explained
+  inlier_dist: 0.02
+  # how far (log scale) the asset's proportions may drift where the points say little
+  scale_prior_std: 0.5
+  # start: per-axis stretch within x/÷ this factor of the median stretch
+  max_aspect_change: 2.0
+  # per-axis stretch of the predicted asset, allowed range
+  scale_bounds: [0.2, 5.0]
+  # flag the fit as ambiguous when another start scores within this factor
+  ambiguous_ratio: 1.1
+  seed: 0
