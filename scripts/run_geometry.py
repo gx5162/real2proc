@@ -59,6 +59,10 @@ def main():
         ids, images = select_keyframes(args.video, cfg["num_keyframes"])
         print(f"{len(ids)} keyframes of {images[0].shape[1]}x{images[0].shape[0]} "
               f"({time.time() - t0:.1f} s)", flush=True)  # fmt: skip
+        if images[0].shape[0] > images[0].shape[1]:
+            print("WARNING: portrait video; VGGT keeps only its middle square, so the "
+                  "floor and ceiling are mostly cut off. Film in landscape (README, "
+                  "'Filming').", flush=True)  # fmt: skip
 
         t0 = time.time()
         model = VGGT(cfg["checkpoint"], cfg["device"])

@@ -274,6 +274,40 @@ def test_mask_to_model():
 # --- SAM 3 --------------------------------------------------------------------------------
 
 
+def test_prune_session_keeps_what_tracking_reads():
+    """Stored SAM 3 outputs: the mask memory of the newest `recent` ordinary frames and
+    the newest `cond` conditioning frames stays, high_res_masks only on the newest
+    frame, pointers everywhere; kept slices of a batch get their own storage."""
+    torch = pytest.importorskip("torch")
+    from types import SimpleNamespace
+
+    from real2proc.instances.sam3 import prune_session
+
+    batch = torch.zeros(1, 2, 4)  # one frame's memory over 2 objects
+
+    def out(f):
+        return {"maskmem_features": batch[:, :1].clone() if f != 6 else batch[:, :1],
+                "maskmem_pos_enc": torch.zeros(4), "pred_masks": torch.zeros(4),
+                "high_res_masks": torch.zeros(16), "object_pointer": torch.zeros(2)}  # fmt: skip
+
+    cond_frames, frames = [0, 3, 6], [1, 2, 4, 5, 7, 8, 9]
+    obj = {"cond_frame_outputs": {f: out(f) for f in cond_frames},
+           "non_cond_frame_outputs": {f: out(f) for f in frames}}  # fmt: skip
+    session = SimpleNamespace(output_dict_per_obj={0: obj})
+    prune_session(session, recent=3, cond=2)
+
+    def heavy(storage):
+        return sorted(f for f, o in obj[storage].items() if "maskmem_features" in o)
+
+    assert heavy("cond_frame_outputs") == [3, 6]
+    assert heavy("non_cond_frame_outputs") == [7, 8, 9]
+    assert all("object_pointer" in o for outs in obj.values() for o in outs.values())
+    assert [f for outs in obj.values() for f, o in outs.items() if "high_res_masks" in o] == [9]
+    kept = obj["cond_frame_outputs"][6]["maskmem_features"]
+    assert kept.untyped_storage().nbytes() == kept.numel() * kept.element_size()
+    assert prune_session(session, recent=3, cond=2) == 0  # nothing left to drop
+
+
 def test_sam3_smoke():
     torch = pytest.importorskip("torch")
     pytest.importorskip("transformers")

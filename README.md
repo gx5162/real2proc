@@ -152,6 +152,27 @@ hf download facebook/sam3 --local-dir data/checkpoints/sam3
 internet access and no Hugging Face login. Copy the folder there, or pass another
 location (`--checkpoint`, `--dino-checkpoint`, `model:` in `configs/instances.yaml`).
 
+### Filming
+
+The pipeline expects a phone video of one room, filmed like this:
+
+- **Landscape.** Either way round is fine (the video's rotation tag is applied). VGGT
+  keeps only the middle square of a portrait frame, which cuts off most of the floor
+  and ceiling; stage A warns on portrait video.
+- **Floor in view.** Tilt the camera a little down so the floor shows in most frames:
+  gravity, the camera-height scale cue and the room's floor all come from it. Catch
+  the ceiling now and then too; without it the room height is a guess (2.6 m).
+- **Every wall.** Walk along the walls or turn a full circle. A wall never seen is
+  closed just past the furthest thing seen, so the room comes out too small.
+- **Chest height, steady.** Hold the phone at about 1.4 m (the camera-height prior),
+  move slowly with no quick turns (motion blur), and keep 1x: no zooming, which
+  switches lenses.
+- **20-60 s.** Stage A uses 48 keyframes evenly spaced in time; neighbouring keyframes
+  must overlap, so long videos reconstruct worse, and stage B takes longer.
+- **Whole objects.** Show each object fully at least once and from a few angles.
+  Doors and fridges are scale cues only if their bottom edge, at the floor, is in view.
+- **Lights on, nobody moving** in the room.
+
 ### Geometry (A): cameras and depth from video
 
 VGGT is vendored as a submodule at `third_party/vggt` (cloned by step 1). With torch

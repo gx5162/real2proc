@@ -223,6 +223,31 @@ def test_select_and_save_keyframes(tmp_path):
     np.testing.assert_array_equal(load_frames(tmp_path / "frames", ids), np.stack(images))
 
 
+def test_read_frames_applies_rotation_tag(tmp_path):
+    """A phone filming in landscape the other way round tags its video 180 degrees:
+    frames come out the right way up."""
+    import shutil
+    import subprocess
+
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("needs ffmpeg")
+    import cv2
+
+    stored = tmp_path / "stored.avi"
+    writer = cv2.VideoWriter(str(stored), cv2.VideoWriter_fourcc(*"MJPG"), 10, (64, 32))
+    for _ in range(3):
+        img = np.zeros((32, 64, 3), np.uint8)
+        img[:16] = 255  # top half white, as stored
+        writer.write(img)
+    writer.release()
+    video = tmp_path / "tagged.mov"
+    subprocess.run(["ffmpeg", "-v", "error", "-display_rotation", "180", "-i", str(stored),
+                    "-c", "copy", str(video)], check=True)  # fmt: skip
+    (img,) = read_frames(video, [1])
+    assert img.shape == (32, 64, 3)
+    assert img[16:].mean() > 200 and img[:16].mean() < 50  # turned upside down
+
+
 def test_read_frames_past_end(tmp_path):
     video = tmp_path / "v.avi"
     _write_video(video, n=5)
