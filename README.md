@@ -91,10 +91,17 @@ Data is written in DI-PCG's dataset layout: per generator, one folder per object
 python scripts/gen_data.py cabinet --seed 1 -n 100
 python scripts/gen_data.py cabinet --seed 2 -n 10 --split test
 
-# Slurm, one command: 1000 GPU tasks x 100 samples over 4 generators (10% test), then the index
-scripts/slurm/gen_data.sh /n/fs/<share>/real2proc/data/synth/objects 1000 \
-    cabinet drawer door refrigerator -- -n 100
+# Slurm, one command: all 32 generators x 300 samples (320 GPU tasks x 30, 10% test),
+# then the index; every step of a cluster run is in training.md
+scripts/slurm/gen_data.sh /scratch/network/$USER/real2proc/synth/objects
 ```
+
+The Slurm scripts (`scripts/slurm/`) are set up for Princeton's Adroit: conda from
+`module load anaconda3/2025.12`, the env in `/scratch/network/$USER/envs/real2proc`
+(home is too small for it; create it there with `conda env create -p ...`), data and
+logs in scratch. `CONDA_MODULE`, `CONDA_ENV`, `GPU_TYPE` and `ACCOUNT` change that;
+see the header of each script. Copy `data/checkpoints/` to the cluster (compute nodes
+need no internet).
 
 About 0.9 MB per sample at 256 px. See `src/real2proc/synth/objects/datagen.py` for the
 layout and randomization.
@@ -108,6 +115,10 @@ pip install -e ".[dev,ml]"
 # shared DiT over several generators; needs the DINOv2 weights (see Model checkpoints)
 python scripts/train_inverse.py data/synth/objects --generators box cabinet door \
     --steps 6000 --ema-decay 0.999 --out logs/c1_small
+
+# Slurm: one GPU job (the checkpoint is saved at the end: give --time room for --steps)
+sbatch scripts/slurm/train_inverse.sh /scratch/network/$USER/real2proc/synth/objects \
+    /scratch/network/$USER/real2proc/logs/c1_all --steps 150000
 ```
 
 The model is DI-PCG's DiT with marked real2proc edits (one model for all generators,

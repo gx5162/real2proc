@@ -1,11 +1,27 @@
 #!/bin/bash
 # Train + test dataset in DI-PCG layout (synth/objects/datagen.py) on Slurm, one command.
 #
-# usage (from the repo root, on the login node):
-#   scripts/slurm/gen_data.sh OUT NUM_TASKS GENERATOR... [-- ARGS for gen_data.py]
-#   scripts/slurm/gen_data.sh /n/fs/<share>/real2proc/data/synth/objects 1000 \
-#       cabinet drawer door refrigerator -- -n 100
-# -> 1000 tasks x 100 samples = 100k samples, 25k per generator, 10% of them test.
+# usage (from the repo root, on the login node; see training.md):
+#   scripts/slurm/gen_data.sh OUT [NUM_TASKS [GENERATOR...]] [-- ARGS for gen_data.py]
+#   scripts/slurm/gen_data.sh /scratch/network/$USER/real2proc/synth/objects
+# -> default: all 32 generators, 320 tasks x 30 samples = 9600 samples, 300 per
+#    generator (270 train + 30 test), ~9 GB, ~480k files.
+#   scripts/slurm/gen_data.sh OUT 40 cabinet drawer door refrigerator -- -n 100
+# -> 40 tasks x 100 samples, 1000 per generator.
+# Without -n in ARGS, each task renders SAMPLES_PER_TASK samples (default 30).
+#
+# Set up for Princeton's Adroit (the environment variables below change it):
+#   CONDA_MODULE  module that provides conda (default anaconda3/2025.12; "" = none)
+#   CONDA_ENV     the real2proc env: a name or a path. Default
+#                 /scratch/network/$USER/envs/real2proc: Adroit's home (9.3 GiB) is too
+#                 small for bpy + torch + Infinigen, so create it there with
+#                 conda env create -p /scratch/network/$USER/envs/real2proc -f envs/real2proc.yml
+#   GPU_TYPE      a GPU type for --gres (nvidia_a100, nvidia_a40, 3g.20gb: an A100 slice);
+#                 default any free GPU
+#   ACCOUNT       Slurm account (default none: Adroit uses your default, "student")
+#   NUM_TASKS must be at most the cluster's MaxArraySize (3000 on Adroit). Adroit has
+#   few GPUs (4 A100 + 2 A40 + 8 A100 slices, shared), so fewer, longer tasks (more
+#   samples per task with -n, and a longer --time) queue less.
 #
 # Run directly, the script submits itself as an array of NUM_TASKS GPU tasks, plus an
 # index job that runs after every task has ended (also failed ones) and writes the list
@@ -18,37 +34,53 @@
 # G tasks (environment, default 10, i.e. 10% of objects) is the test split, so each
 # generator gets the same train / test ratio.
 #
-# Budget: ~5 s per sample (24 views, 256 px) on an RTX 5080; assume ~2x on a cluster
-# GPU -> 100 samples ~15 min, ~90 MB.
+# Budget: ~5 s per sample (24 views, 256 px) on an RTX 5080, ~0.9 MB per sample; assume
+# up to ~2x on a cluster GPU. A default task (30 samples) takes ~3-5 min plus Blender's
+# start; the default run is ~13-27 GPU-hours: ~3-5 h with 5-7 GPUs at once.
 #SBATCH --job-name=r2p_datagen
-#SBATCH --account=gx5162
 #SBATCH --gres=gpu:1
 #SBATCH --time=01:00:00
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-#SBATCH --cpus-per-task=2
+#SBATCH --cpus-per-task=4
 #SBATCH --mem=16G
 #SBATCH --output=slurm_logs/%x_%A_%a.out
 set -euo pipefail
 
-[ $# -ge 3 ] || { sed -n '4,7p' "$0" >&2; exit 2; }
-OUT="$1"; NUM_TASKS="$2"; shift 2
+[ $# -ge 1 ] || { sed -n '4,12p' "$0" >&2; exit 2; }
+OUT="$1"; shift
+NUM_TASKS=320
+if [ $# -gt 0 ] && [[ "$1" =~ ^[0-9]+$ ]]; then NUM_TASKS="$1"; shift; fi
 GENERATORS=()
 while [ $# -gt 0 ] && [ "$1" != "--" ]; do GENERATORS+=("$1"); shift; done
 [ $# -gt 0 ] && shift
-CONDA_SH="${CONDA_SH:-/n/fs/pvl-scn-rec/miniconda3/etc/profile.d/conda.sh}"
-CONDA_ENV="${CONDA_ENV:-real2proc}"
+if [ ${#GENERATORS[@]} -eq 0 ]; then  # default: every generator with a schema
+    for f in src/real2proc/procgen/schemas/*.json; do GENERATORS+=("$(basename "$f" .json)"); done
+fi
+case " $* " in
+    *" -n "* | *" --num "* | *" --num="*) ;;
+    *) set -- -n "${SAMPLES_PER_TASK:-30}" "$@" ;;
+esac
+CONDA_MODULE="${CONDA_MODULE-anaconda3/2025.12}"
+CONDA_ENV="${CONDA_ENV:-/scratch/network/${USER}/envs/real2proc}"
+ACCOUNT_ARGS=(); [ -n "${ACCOUNT:-}" ] && ACCOUNT_ARGS=(--account="${ACCOUNT}")
+GRES="gpu:${GPU_TYPE:+${GPU_TYPE}:}1"
+activate() {
+    [ -n "${CONDA_MODULE}" ] && module load "${CONDA_MODULE}"
+    eval "$(conda shell.bash hook)"
+    conda activate "${CONDA_ENV}"
+}
 
 # ---- run directly: submit the array (this script) and the index job
 if [ -z "${SLURM_ARRAY_TASK_ID:-}" ]; then
     mkdir -p slurm_logs "${OUT}"
-    ARRAY=$(sbatch --parsable --array="0-$((NUM_TASKS - 1))" --export=ALL \
-        "$0" "${OUT}" "${NUM_TASKS}" "${GENERATORS[@]}" -- "$@")
+    ARRAY=$(sbatch --parsable --array="0-$((NUM_TASKS - 1))" --export=ALL --gres="${GRES}" \
+        "${ACCOUNT_ARGS[@]}" "$0" "${OUT}" "${NUM_TASKS}" "${GENERATORS[@]}" -- "$@")
     ARRAY="${ARRAY%%;*}"
     INDEX=$(sbatch --parsable --dependency="afterany:${ARRAY}" --job-name=r2p_index \
-        --account=gx5162 --time=00:30:00 --cpus-per-task=1 --mem=8G \
-        --output=slurm_logs/%x_%j.out \
-        --wrap="source '${CONDA_SH}' && conda activate '${CONDA_ENV}' && python scripts/gen_data.py --index-only -o '${OUT}'")
+        "${ACCOUNT_ARGS[@]}" --time=00:30:00 --cpus-per-task=1 --mem=8G \
+        --output=slurm_logs/%x_%j.out --export=ALL \
+        --wrap="CONDA_MODULE='${CONDA_MODULE}' CONDA_ENV='${CONDA_ENV}'; $(declare -f activate); activate && python scripts/gen_data.py --index-only -o '${OUT}'")
     echo "render array ${ARRAY} (${NUM_TASKS} tasks), index job ${INDEX%%;*} -> ${OUT}"
     exit 0
 fi
@@ -63,8 +95,7 @@ SPLIT=train
 SEED="${SLURM_JOB_ID}"
 START_TIME=$(date -Iseconds)
 
-source "${CONDA_SH}"
-conda activate "${CONDA_ENV}"
+activate
 
 echo "host $(hostname)  task ${TASK}  ${GENERATOR} ${SPLIT}  seed ${SEED}  gpus ${CUDA_VISIBLE_DEVICES:-?}"
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader || true
