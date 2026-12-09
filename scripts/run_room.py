@@ -8,9 +8,9 @@ run_instances.py (object masks, removed before looking for walls).
 
 In the upright frame (metres, +z up, floor at z = 0): walls are planes fitted to the
 scan, snapped to a rectangle; sides the video never saw are closed just past everything
-seen; the ceiling is the scan's, or 2.6 m (room/layout.py). Objects found as doors or
-windows are put in their wall if they are in one, measured by casting their masks onto
-it; cabinet doors stand in front of the wall and are left out (room/openings.py).
+seen; the ceiling is the scan's, or 2.6 m (room/layout.py). Every object found as a door or
+window goes in its closest wall (seen or not), where it is along that wall, measured by
+casting its masks onto the wall (room/openings.py).
 The wall, floor and ceiling materials are Infinigen's (class, seed) that look most like
 crops of those surfaces in the keyframes (room/materials.py; the library of renders is
 built in data/room_materials/ on first use, about a minute). Writes <scene>/room.json
@@ -60,8 +60,8 @@ def up(x: np.ndarray, T: np.ndarray) -> np.ndarray:
 
 
 def find_openings(scene: Path, room, objects: dict, cfg: openings.Config):
-    """Doors and windows among the stage B objects, located on the walls; and
-    {object id: why not} for the others found as doors or windows."""
+    """Doors and windows among the stage B objects, each in its closest wall; and
+    {object id: why not} for any that could not be."""
     geom = Geometry.load(scene / "geometry.npz")
     instances = Instances.load(scene)
     found, rejected = [], {}

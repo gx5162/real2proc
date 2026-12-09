@@ -1,19 +1,20 @@
 """Doors and windows in the room's walls (numpy only).
 
-For each stage B object found as a door or window, in the upright frame (metres, +z
-up, floor at z = 0):
+Every stage B object found as a door or window is in a wall. In the upright frame
+(metres, +z up, floor at z = 0), per object:
 
-1. **Its wall.** Its points' median distance in front of each seen wall's fitted
-   plane; the wall it is nearest to (or furthest behind) wins, if the object is within
-   ``on_wall_tol`` in front of it. A cabinet door stands in front of the wall by the
-   cabinet's depth and is not a room door. Points behind a wall count too: through
-   an open door or a window the scan sees the next room or the outside.
+1. **Its wall.** The wall, seen or not, whose inside face is closest to the median of
+   its points (in front of it or behind: through an open door or a window the scan
+   sees the next room or the outside). No wall moves.
 2. **Its extent.** Depth through glass and open doorways is unreliable, so the
-   opening is measured on the wall plane itself: the object's mask pixels in every
-   keyframe are cast as rays from the camera onto the plane, and the hits'
-   percentiles along the wall and in z give start, end, bottom and top.
-3. **Checks.** A door reaches the floor, is tall enough and door-wide; a window is
-   at least ``window_min_size`` each way. Rejected objects are listed with the reason.
+   opening is measured on a plane: the object's mask pixels in every keyframe are cast
+   as rays from the camera onto it, and the hits' percentiles along the wall and in z
+   give start, end, bottom and top. The plane is the wall's face (points behind it
+   are what is seen through the opening), or, for an object standing more than
+   ``on_wall_tol`` in front of it (a wall the scan never saw is only a guess), the
+   plane parallel to it through the object's points, so the opening is as wide and
+   tall as the object; with too few rays, its points' extent. A door starts at the
+   floor; the opening stays inside the wall.
 """
 
 from __future__ import annotations
@@ -30,7 +31,9 @@ KINDS = ("door", "window")
 
 @dataclass
 class Config:
-    # an object is on a wall when its points' median is at most this far in front of it
+    # the opening is measured on the wall's face unless the object's points (median)
+    # stand more than this in front of it: then on the plane through them parallel to
+    # the wall
     on_wall_tol: float = 0.15
     min_points: int = 50
     # cast every pixel_stride-th mask pixel (each way) as a ray
@@ -39,13 +42,8 @@ class Config:
     # extent of the hits on the wall: these percentiles along it and in z
     low_percentile: float = 2.0
     high_percentile: float = 98.0
-    # a door's bottom is within door_floor_tol of the floor, it is at least
-    # door_min_height tall and door_width wide (min, max)
-    door_floor_tol: float = 0.25
-    door_min_height: float = 1.5
-    door_width: tuple[float, float] = (0.5, 1.6)
-    # a window is at least this wide and tall
-    window_min_size: float = 0.3
+    # an opening is at least this wide and tall
+    min_size: float = 0.2
 
     @classmethod
     def from_dict(cls, d: dict) -> Config:
@@ -53,9 +51,6 @@ class Config:
         unknown = set(d) - names
         if unknown:
             raise ValueError(f"unknown opening settings: {sorted(unknown)}")
-        d = dict(d)
-        if "door_width" in d:
-            d["door_width"] = tuple(d["door_width"])
         return cls(**d)
 
 
@@ -79,9 +74,13 @@ def mask_rays(geom: Geometry, masks: np.ndarray, upright: np.ndarray, stride: in
     return np.concatenate(origins), np.concatenate(dirs), np.concatenate(views)
 
 
-def _signed(points: np.ndarray, plane: list[float]) -> np.ndarray:
-    """Distance in front of the plane (into the room); negative behind it."""
-    return points @ np.asarray(plane[:3]) - plane[3]
+def wall_distance(room: Room, side: str, points: np.ndarray) -> np.ndarray:
+    """(P,) distance of upright points in front of the inside face of the wall on
+    ``side`` (into the room); negative behind it."""
+    axis = "xy".index(side[1])
+    x = (points[:, :2] @ room.pose()[:2, :2])[:, axis]
+    pos = room.wall(side).position
+    return pos - x if side[0] == "+" else x - pos
 
 
 def locate(
@@ -92,48 +91,44 @@ def locate(
     rays: tuple[np.ndarray, np.ndarray, np.ndarray],
     cfg: Config,
 ) -> tuple[Opening | None, str]:
-    """(the opening, "") or (None, why not) for one door or window object, from its
-    upright points and its mask rays (``mask_rays``)."""
+    """(the opening in the closest wall, "") or (None, why not) for one door or window
+    object, from its upright points and its mask rays (``mask_rays``)."""
     if kind not in KINDS:
         raise ValueError(f"kind {kind!r} not in {KINDS}")
-    walls = [w for w in room.walls if w.observed and w.plane is not None]
     if len(points) < cfg.min_points:
         return None, f"too few points ({len(points)})"
-    if not walls:
-        return None, "no wall seen"
-    dist = {w.side: float(np.median(_signed(points, w.plane))) for w in walls}
-    side = min(dist, key=dist.get)
-    if dist[side] > cfg.on_wall_tol:
-        return None, f"not on a wall ({dist[side]:.2f} m in front of wall {side})"
+    dist = {w.side: float(np.median(wall_distance(room, w.side, points))) for w in room.walls}
+    side = min(dist, key=lambda k: abs(dist[k]))
+    axis, along_axis = "xy".index(side[1]), room.along(side)
 
-    plane = room.wall(side).plane
-    n, off = np.asarray(plane[:3]), plane[3]
+    # the plane to measure on: the wall's face, or parallel to it through the object
+    inward = np.zeros(3)
+    inward[axis] = -1.0 if side[0] == "+" else 1.0
+    n = room.pose()[:3, :3] @ inward  # scene frame, into the room
+    depth = dist[side] if dist[side] > cfg.on_wall_tol else 0.0
+    face = np.zeros(3)
+    face[axis] = room.wall(side).position
+    off = float(n @ (room.pose()[:3, :3] @ face)) + depth
+
     origins, dirs, views = rays
     with np.errstate(divide="ignore", invalid="ignore"):
         t = (off - origins @ n) / (dirs @ n)
     ok = np.isfinite(t) & (t > 0)
-    if ok.sum() < cfg.min_hits:
-        return None, f"too few mask rays reach wall {side} ({int(ok.sum())})"
-    hits = origins[ok] + t[ok, None] * dirs[ok]
-    axis = room.along(side)
-    along = (hits[:, :2] @ room.pose()[:2, :2])[:, axis]
     lo, hi = cfg.low_percentile, cfg.high_percentile
+    if ok.sum() >= cfg.min_hits:
+        hits = origins[ok] + t[ok, None] * dirs[ok]
+        num_views = len(np.unique(views[ok]))
+    else:  # too few rays: the points' own extent
+        hits, num_views = points, 0
+    along = (hits[:, :2] @ room.pose()[:2, :2])[:, along_axis]
     start, end = np.percentile(along, [lo, hi])
     bottom, top = np.percentile(hits[:, 2], [lo, hi])
-    start, end = max(start, room.lo[axis]), min(end, room.hi[axis])
-    bottom, top = max(bottom, 0.0), min(top, room.height)
-    width, height = end - start, top - bottom
-
     if kind == "door":
-        if bottom > cfg.door_floor_tol:
-            return None, f"door does not reach the floor (bottom at {bottom:.2f} m)"
-        if height < cfg.door_min_height:
-            return None, f"door too short ({height:.2f} m)"
-        if not cfg.door_width[0] <= width <= cfg.door_width[1]:
-            return None, f"not door-wide ({width:.2f} m)"
         bottom = 0.0
-    elif min(width, height) < cfg.window_min_size:
-        return None, f"window too small ({width:.2f} x {height:.2f} m)"
+    start, end = max(start, room.lo[along_axis]), min(end, room.hi[along_axis])
+    bottom, top = max(bottom, 0.0), min(top, room.height)
+    if min(end - start, top - bottom) < cfg.min_size:
+        return None, f"too small in wall {side} ({end - start:.2f} x {top - bottom:.2f} m)"
     opening = Opening(object_id, kind, side, float(start), float(end), float(bottom),
-                      float(top), len(np.unique(views[ok])), round(dist[side], 3))  # fmt: skip
+                      float(top), num_views, round(dist[side], 3))  # fmt: skip
     return opening, ""

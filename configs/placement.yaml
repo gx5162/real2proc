@@ -18,6 +18,13 @@ icp:
   max_points: 4000
   mesh_samples: 8000
   iterations: 40
+  # size: uniform (one scale for all three axes, the measured height over the asset's
+  # height: proportions kept, nothing fitted), none (the size stage C predicted) or axes
+  # (a fitted stretch per axis: distorts handles and legs, and a fitted size only grows,
+  # since asset surface without points costs nothing)
+  fit_scale: uniform
+  # uniform: allowed range of that scale
+  height_scale_bounds: [0.5, 2.0]
   # fraction of the worst point matches ignored at each step
   trim: 0.15
   # weight of the point-to-point term next to point-to-plane (keeps the mesh from
@@ -29,12 +36,57 @@ icp:
   max_step: 0.1
   # a point this close to the asset surface counts as explained
   inlier_dist: 0.02
-  # how far (log scale) the asset's proportions may drift where the points say little
+  # axes: how far (log scale) the proportions may drift where the points say little
   scale_prior_std: 0.5
-  # start: per-axis stretch within x/÷ this factor of the median stretch
+  # axes, start: per-axis stretch within x/÷ this factor of the median
   max_aspect_change: 2.0
-  # per-axis stretch of the predicted asset, allowed range
+  # axes: per-axis stretch of the predicted asset, allowed range
   scale_bounds: [0.2, 5.0]
   # flag the fit as ambiguous when another start scores within this factor
   ambiguous_ratio: 1.1
   seed: 0
+
+# --- keep assets inside the room's walls (placement/walls.py; needs room.json)
+room:
+  enabled: true
+  # gap left between an asset pushed inside and the wall
+  clearance: 0.01
+  # a wall the scan never saw moves out when this percentile of an object's points lies
+  # past it, to those points plus grow_margin (room.json is updated)
+  grow_percentile: 98.0
+  grow_margin: 0.05
+  # square a yaw this close (degrees) to the room's axes to them (0: off)
+  snap_yaw_deg: 10.0
+  # slide wall furniture (back_generators) this close to an observed wall against it
+  # (0: off), when its footprint is at least back_min_size across and square to the
+  # wall within back_max_angle degrees
+  back_to_wall: 0.3
+  back_min_size: 0.5
+  back_max_angle: 5.0
+  back_generators: [bookcase, cabinet, cell_shelf, large_shelf, drawer, desk, sidetable_desk,
+                    tv_stand, bed, sofa, refrigerator, dishwasher, oven]
+
+# --- what each object stands on (placement/support.py): furniture (every generator not
+# in small_generators) on the floor; small items on the top of a support_generators
+# object under them, or the floor
+support:
+  enabled: true
+  small_generators: [box, lamp, trash, microwave, toaster, pepper_grinder, soap_dispenser,
+                     plier, faucet]
+  support_generators: [desk, sidetable_desk, dining_table, coffee_table, side_table,
+                       tv_stand, cabinet, drawer, bookcase, large_shelf, cell_shelf,
+                       refrigerator, dishwasher, oven, box]
+  # an item stands on a surface from this far below its lowest seen point to this far
+  # above it (it sank in), under at least min_overlap of its footprint; the closest one
+  below: 0.3
+  above: 0.15
+  min_overlap: 0.3
+  # a surface: the asset's vertices within top_band of its top
+  top_band: 0.03
+  # gap kept from the surface's edge when an item slides onto it; an item up to
+  # overhang wider than the surface is centred on it (boxes of one size stack)
+  clearance: 0.01
+  overhang: 0.05
+  # a small item's box reaches down to its surface by at most this (its bottom was not
+  # seen); further, it keeps its own height
+  max_extend: 0.3

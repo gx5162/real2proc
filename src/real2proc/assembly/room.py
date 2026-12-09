@@ -189,8 +189,10 @@ def build_blend(room: Room, seed: int, thickness: float, skirting: bool = True) 
     with the materials room.json picked from the video, or else those
     ``generate_indoors`` gives a room of this type, with skirting
     boards along the floor and the ceiling, placed in the scene frame. Returns the new
-    top-level objects. The ceiling (and its skirting) is hidden in the viewport (it
-    still renders) and walls are see-through from outside there."""
+    top-level objects. The walls are solid: their outside and the sides of every
+    opening (Infinigen's exterior) have the wall's material. The ceiling, its skirting
+    and the roof are hidden in the viewport, so the room can be seen into from above
+    there; they still render."""
     import bmesh
     import bpy
     from infinigen.assets.objects.wall_decorations.skirting_board import make_skirting_board
@@ -239,7 +241,7 @@ def build_blend(room: Room, seed: int, thickness: float, skirting: bool = True) 
             known = set(bpy.data.objects)
             make_skirting_board(constants, shells, tags.Subpart.Ceiling)
         ceiling_skirting = [o for o in bpy.data.objects if o not in known]
-        _cut(floor_skirting + ceiling_skirting, holes)  # no skirting across a doorway
+        _cut(floor_skirting + ceiling_skirting, holes, keep_height=True)  # not across a doorway
     for h in holes:
         bpy.data.objects.remove(h, do_unlink=True)
     split = decorate.split_rooms(meshed)
@@ -261,14 +263,22 @@ def build_blend(room: Room, seed: int, thickness: float, skirting: bool = True) 
     for o in new:
         if o.parent is None:
             o.matrix_world = Matrix(M.tolist()) @ o.matrix_world
-    # the solver's untextured shells (placeholders:*) and the outside of the walls
+    # the solver's untextured shells (placeholders:*)
     for c in bpy.data.collections:
         if c.name.startswith("placeholders:"):
             for o in c.objects:
                 o.hide_viewport = o.hide_render = True
-    for o in split["exterior"].objects:
-        o.hide_viewport = o.hide_render = True
-    for o in [*split["ceiling"].objects, *ceiling_skirting]:
+    # the walls' outside and the openings' sides, in the wall's material; the roof
+    # apart, hidden in the viewport with the ceiling
+    wall_mats = [m for o in split["wall"].objects for m in o.data.materials if m][:1]
+    roofs = [_split_roof(o) for o in split["exterior"].objects if o.type == "MESH"]
+    for o in [*split["exterior"].objects, *roofs]:
+        if o.type == "MESH" and wall_mats:
+            o.data.materials.clear()
+            o.data.materials.append(wall_mats[0])
+            for f in o.data.polygons:
+                f.material_index = 0
+    for o in [*split["ceiling"].objects, *ceiling_skirting, *roofs]:
         o.hide_viewport = True
     for o in [*split["wall"].objects, *split["ceiling"].objects]:
         for mat in getattr(o.data, "materials", []):
@@ -277,15 +287,54 @@ def build_blend(room: Room, seed: int, thickness: float, skirting: bool = True) 
     return [o for o in new if o.parent is None]
 
 
-def _cut(objects: list, holes: list):
-    """Boolean-subtract every hole object from every mesh object, in place."""
+def _split_roof(o):
+    """Move the upward faces at the top of a room's exterior (the roof) into a new
+    object beside it, named ``<name>_roof``; returns it."""
+    import bmesh
+
+    top = max((v.co.z for v in o.data.vertices), default=0.0)
+    roof = o.copy()
+    roof.data = o.data.copy()
+    roof.name = f"{o.name}_roof"
+    for c in o.users_collection:
+        c.objects.link(roof)
+    for obj, keep_roof in ((o, False), (roof, True)):
+        bm = bmesh.new()
+        bm.from_mesh(obj.data)
+        is_roof = [
+            f for f in bm.faces if f.normal.z > 0.9 and f.calc_center_median().z > top - 1e-3
+        ]
+        drop = is_roof if not keep_roof else [f for f in bm.faces if f not in set(is_roof)]
+        bmesh.ops.delete(bm, geom=drop, context="FACES")
+        bm.to_mesh(obj.data)
+        bm.free()
+    return roof
+
+
+def _cut(objects: list, holes: list, keep_height: bool = False):
+    """Boolean-subtract every hole object from every mesh object, in place. With
+    ``keep_height``, faces reaching above or below the object's own height range are
+    deleted after: on a thin open strip like a skirting board the boolean can leave
+    the hole's sides behind, a box filling the doorway."""
+    import bmesh
     import bpy
 
     for o in objects:
         if o.type != "MESH" or not holes:
             continue
+        z = [v.co.z for v in o.data.vertices]
+        zmin, zmax = (min(z), max(z)) if z else (0.0, 0.0)
         for h in holes:
             mod = o.modifiers.new("opening", "BOOLEAN")
             mod.operation, mod.object, mod.solver = "DIFFERENCE", h, "EXACT"
             with bpy.context.temp_override(object=o, active_object=o):
                 bpy.ops.object.modifier_apply(modifier=mod.name)
+        if keep_height:
+            bm = bmesh.new()
+            bm.from_mesh(o.data)
+            tol = 1e-3
+            stray = [f for f in bm.faces
+                     if any(not zmin - tol <= v.co.z <= zmax + tol for v in f.verts)]  # fmt: skip
+            bmesh.ops.delete(bm, geom=stray, context="FACES")
+            bm.to_mesh(o.data)
+            bm.free()

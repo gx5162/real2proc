@@ -34,7 +34,7 @@ prompts:
   bookcase: [bookcase, bookshelf]
   large_shelf: [shelving unit]
   cell_shelf: [cube shelf]
-  tv_stand: [tv stand]
+  tv_stand: [tv cabinet, media console]  # not "tv stand": SAM 3 finds the stand of a monitor
 
 # Look-alikes we have no generator for. They are prompted too, so when an object is
 # found both as "cabinet" and as "wardrobe", the vote decides; objects whose vote goes
@@ -45,36 +45,37 @@ sam3:
   # local copy (README, "Model checkpoints"); a Hugging Face id like facebook/sam3 also works
   model: data/checkpoints/sam3
   device: cuda
-  # run SAM 3 on every `stride`-th video frame (plus every keyframe); 2 = 15 fps for a
-  # 30 fps video. Denser tracking keeps object ids stable between keyframes.
-  stride: 2
   # detections below this score are not counted
   min_score: 0.4
 
+# Which masks are one object, and which points are its own (instances.lift): SAM 3
+# runs on each keyframe alone; the mask graph joins masks of one object; then each
+# scene voxel goes to the object whose masks cover it in most views that see it.
 aggregate:
-  # two tracks are the same object if their masks overlap with mean IoU >= this on
-  # the keyframes where both are visible (e.g. one found as "cabinet" and as "cupboard")
-  merge_iou: 0.5
-  # drop objects seen in fewer video frames / keyframes than this
-  min_frames: 5
-  min_keyframes: 2
-  # crops: up to `num_crops` keyframes per object, preferring large, untruncated views
-  # that differ by at least `crop_min_angle` degrees in viewing direction
+  # mask graph settings (instances.maskgraph.GraphConfig; defaults for those left out).
+  # Two masks are one object when this share of the views that see both put them in
+  # one mask: masks of one generator need a majority (SAM 3 masks a bed whole in some
+  # views, its frame and mattress apart in others), of different ones nearly all (a
+  # dresser beside a wardrobe is masked as one unit in most views)
+  graph:
+    consensus: 0.9
+    consensus_same_kind: 0.5
+  lift:
+    voxel: 0.01  # voxel edge x the scene's median depth (~2 cm)
+    depth_tol: 0.05  # a keyframe sees a voxel when its depth agrees to this (relative)
+    majority: 0.5  # share of the keyframes seeing a voxel that must put it in one object
+    min_votes: 2  # ... and at least this many of them
+    min_voxels: 20  # objects left with fewer voxels are dropped
+    mask_agree: 0.5  # a crop's mask covers at least this share of the visible voxels
+  # crops: up to `num_crops` keyframes per object, the most visible and largest first,
+  # at least `crop_min_angle` degrees apart in viewing direction
   num_crops: 6
   crop_min_angle: 15
   crop_size: 256
   crop_margin: 0.1  # fraction of the box size added on each side
-  # point clouds: erode masks by this many keyframe pixels (no background bleeding at
-  # object edges), keep this fraction of the scene's pixels by depth confidence
-  erode_px: 3
+  # crops of the whole object: parts hidden behind something or past the image edge are
+  # painted from the object's 3D points (instances.complete); off: SAM 3's mask only
+  complete: false
+  completion: {}  # instances.complete.CompleteConfig; defaults if empty
+  # scene points: keep this fraction of the scene's pixels by depth confidence
   conf_keep: 0.7
-  # a part found as its own object is dropped when it sits inside a container: SAM 3
-  # finds cabinet doors as "door". A door is dropped if at least embedded_inside of its
-  # mask is within a cabinet's (or other listed container's) mask in at least
-  # embedded_frames of the keyframes where both are seen (at least
-  # embedded_min_keyframes). A room door is never inside another object's mask.
-  embedded:
-    door: [cabinet, drawer, refrigerator, dishwasher, oven, microwave]
-  embedded_inside: 0.9
-  embedded_frames: 0.8
-  embedded_min_keyframes: 2

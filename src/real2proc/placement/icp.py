@@ -1,4 +1,6 @@
-"""Fit an exported asset to an object's points (stage D): yaw, position and size.
+"""Fit an exported asset to an object's points (stage D): yaw and position, with one
+scale for all three axes set by the measured height, so the asset keeps its proportions
+(``Config.fit_scale``: or no scale, or a fitted stretch per axis).
 
     mesh = load_urdf_mesh("outputs/scenes/kitchen/assets/3/cabinet.urdf")
     fit = fit_asset(mesh, points_upright, box)    # box from placement.obb.fit_box
@@ -17,20 +19,24 @@ observed point to the nearest point of the asset's surface and solves a damped
 Gauss-Newton step on the point-to-plane distances, dropping the worst matches.
 
 Only observed points pull on the mesh, never the reverse: the cameras saw one side of
-each object, and its back must not count as a miss. Size along a direction the points
-do not constrain (the depth of a cabinet seen from the front) is held near the
-asset's own proportions by a prior on the log scales.
+each object, and its back must not count as a miss. That is also why the size is not
+fitted by default: asset surface with no points near it costs nothing, so a fitted
+size only grows (``fit_scale: axes``, where a weak prior on the log scales holds it
+back, and not enough). The default takes it from the one dimension the points pin
+down: height, from the floor (or the lowest point seen) to the top.
 """
 
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
 
 from real2proc.placement.obb import Box
+
+SCALE_MODES = ("uniform", "none", "axes")
 
 
 @dataclass(frozen=True)
@@ -38,6 +44,12 @@ class Config:
     max_points: int = 4000  # observed points used (random subset)
     mesh_samples: int = 8000  # points sampled on the asset surface
     iterations: int = 40
+    # size: "uniform" one scale for all three axes, the measured height over the asset's
+    # (proportions kept; not fitted), "none" the size stage C predicted, "axes" a fitted
+    # stretch per axis (distorts handles and legs; with points on one face it can grow
+    # unchecked along that face)
+    fit_scale: str = "uniform"
+    height_scale_bounds: tuple[float, float] = (0.5, 2.0)  # uniform: allowed range
     trim: float = 0.15  # fraction of worst matches dropped each step
     point_weight: float = 0.1  # point-to-point term, relative to point-to-plane
     damping: float = 1e-3  # Levenberg-Marquardt, relative to the diagonal
@@ -49,11 +61,16 @@ class Config:
     ambiguous_ratio: float = 1.1  # second-best start scores within this factor: ambiguous
     seed: int = 0
 
+    def __post_init__(self):
+        if self.fit_scale not in SCALE_MODES:
+            raise ValueError(f"fit_scale {self.fit_scale!r} not in {SCALE_MODES}")
+
     @classmethod
     def from_dict(cls, d: dict) -> Config:
         d = {k: v for k, v in d.items() if k in cls.__dataclass_fields__}
-        if "scale_bounds" in d:
-            d["scale_bounds"] = tuple(d["scale_bounds"])
+        for k in ("scale_bounds", "height_scale_bounds"):
+            if k in d:
+                d[k] = tuple(d[k])
         return cls(**d)
 
 
@@ -231,16 +248,18 @@ def _icp(p, q, nq, yaw, scale, t, prior, cfg: Config):
         R = _rz(yaw)
         dx = [np.cross(ez, xm - t)]  # yaw
         dx += [np.broadcast_to(np.eye(3)[k], xm.shape) for k in free_t]  # translation
-        dx += [np.outer(scale[k] * qm[:, k], R[:, k]) for k in range(3)]  # log scale
+        if cfg.fit_scale == "axes":
+            dx += [np.outer(scale[k] * qm[:, k], R[:, k]) for k in range(3)]  # log scales
         dx = np.stack(dx, axis=2)
         J = np.concatenate([np.einsum("ij,ijk->ik", nm, dx), w_pt * dx.reshape(-1, dx.shape[2])])
         res = np.concatenate([r, w_pt * (pk - xm).ravel()])
         logs = np.log(scale)
         H = J.T @ J
         g = J.T @ res
-        # scale prior: (log s - prior) / std, in the same units as the residuals
-        H[-3:, -3:] += w_prior * np.eye(3)
-        g[-3:] -= w_prior * (logs - prior)
+        ns = 3 if cfg.fit_scale == "axes" else 0  # otherwise the size is held fixed
+        if ns:  # scale prior: (log s - prior) / std, in residual units
+            H[-ns:, -ns:] += w_prior * np.eye(ns)
+            g[-ns:] -= w_prior * (logs[:ns] - prior[:ns])
         H += cfg.damping * np.diag(np.diag(H)) + 1e-9 * np.eye(len(H))
         delta = np.linalg.solve(H, g)
 
@@ -249,14 +268,37 @@ def _icp(p, q, nq, yaw, scale, t, prior, cfg: Config):
         step = np.linalg.norm(delta[1 : 1 + nt])
         if step > cfg.max_step:
             delta[1 : 1 + nt] *= cfg.max_step / step
-        delta[-3:] = np.clip(delta[-3:], -0.2, 0.2)
         yaw += delta[0]
         t = t.copy()
         t[free_t] += delta[1 : 1 + nt]
-        scale = np.exp(np.clip(logs + delta[-3:], lo, hi))
+        if ns:
+            scale = np.exp(np.clip(logs + np.clip(delta[-ns:], -0.2, 0.2), lo, hi))
         if np.abs(delta).max() < 1e-5:
             break
     return yaw, scale, t, rms
+
+
+def _place_rigidly(p, q, nq, yaw, scale, t0, prior, bsize, msize, cfg: Config):
+    """Yaw and position at a fixed size, from the box centre and from positions shifted
+    back along each horizontal asset axis the box does not fill. Points of one seen
+    side put the box centre on that side, not inside the object; from there ICP
+    settles with the side through the asset's middle. -> (yaw, scale, t, rms) of the
+    best."""
+    rigid = replace(cfg, fit_scale="none")
+    R = _rz(yaw)
+    shifts = []
+    for a in (0, 1):
+        gap = (scale[a] * msize[a] - bsize[a]) / 2
+        shifts.append([0.0, gap, -gap] if gap > 2 * cfg.inlier_dist else [0.0])
+    best = None
+    for da in shifts[0]:
+        for db in shifts[1]:
+            t = t0 + R @ np.array([da, db, 0.0])
+            y, s, t, rms = _icp(p, q, nq, yaw, scale, t, prior, rigid)
+            score = _score(p, _place(q, nq, y, s, t)[0], cfg)[0]
+            if best is None or score < best[0]:
+                best = (score, y, s, t, rms)
+    return best[1:]
 
 
 def fit_asset(mesh, points: np.ndarray, box: Box, cfg: Config | None = None) -> Fit:
@@ -276,19 +318,29 @@ def fit_asset(mesh, points: np.ndarray, box: Box, cfg: Config | None = None) -> 
 
     # the asset's own proportions, at the box's overall size: the scale prior
     starts = []
+    # uniform: the measured height over the asset's, the one size the points pin down (the
+    # floor is known and tops are seen); fitted freely, a scale only grows, since asset
+    # surface without points costs nothing
+    height_scale = np.clip(box.size[2] / msize[2], *cfg.height_scale_bounds)
     for k in range(4):
         yaw = box.yaw + k * np.pi / 2
         bsize = box.size[[0, 1, 2]] if k % 2 == 0 else box.size[[1, 0, 2]]
         ratios = bsize / msize
         med = np.median(ratios)
         s0 = np.clip(ratios, med / cfg.max_aspect_change, med * cfg.max_aspect_change)
-        s0 = np.clip(s0, *cfg.scale_bounds)
+        med = np.clip(med, *cfg.scale_bounds)
+        s0 = {"axes": np.clip(s0, *cfg.scale_bounds),
+              "uniform": np.full(3, height_scale),
+              "none": np.ones(3)}[cfg.fit_scale]  # fmt: skip
         t0 = np.array([box.center[0], box.center[1], box.bottom])
-        starts.append((yaw, s0, t0, np.full(3, np.log(np.clip(med, *cfg.scale_bounds)))))
+        starts.append((yaw, s0, t0, np.full(3, np.log(med)), bsize))
 
     results = []
-    for k, (yaw, s0, t0, prior) in enumerate(starts):
-        yaw, scale, t, rms = _icp(p, q, nq, yaw, s0, t0, prior, cfg)
+    for k, (yaw, s0, t0, prior, bsize) in enumerate(starts):
+        if cfg.fit_scale == "none" or cfg.fit_scale == "uniform":  # size fixed: pose only
+            yaw, scale, t, rms = _place_rigidly(p, q, nq, yaw, s0, t0, prior, bsize, msize, cfg)
+        else:
+            yaw, scale, t, rms = _icp(p, q, nq, yaw, s0, t0, prior, cfg)
         x, _ = _place(q, nq, yaw, scale, t)
         score, inliers = _score(p, x, cfg)
         results.append((score, k, yaw, scale, t, inliers, rms, x))

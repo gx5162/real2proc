@@ -132,11 +132,40 @@ def test_load_urdf_mesh(tmp_path):
 
 
 def test_fit_asset_recovers_pose():
+    """Default: yaw, position and one scale for all axes, from the height."""
+    mesh = _cabinet()
+    A = _true_matrix(mesh, np.radians(30), [1.3, 1.3, 1.3], [1.0, -0.5, 0.0])
+    pts = _seen(mesh, A, np.array([1.0, 0.6, 0.5]))  # front-left, from above
+    fit = icp.fit_asset(mesh, pts, fit_box(pts))
+    assert _vertex_error(mesh, fit.matrix, A) < 0.03
+    assert fit.scale == pytest.approx([1.3] * 3, abs=0.02)
+    assert fit.scale[0] == fit.scale[1] == fit.scale[2]
+    # (inliers: distance to surface samples, which thin out as the asset is scaled up)
+    assert fit.inliers > 0.6 and not fit.ambiguous
+    assert np.degrees(fit.yaw) % 360 == pytest.approx(30, abs=1.5)
+    # seen with other proportions: still one scale for all three axes
+    A = _true_matrix(mesh, np.radians(30), [1.2, 0.8, 1.1], [1.0, -0.5, 0.0])
+    pts = _seen(mesh, A, np.array([1.0, 0.6, 0.5]))
+    s = icp.fit_asset(mesh, pts, fit_box(pts)).scale
+    assert s[0] == s[1] == s[2]
+    # the scale is the measured height over the asset's, within height_scale_bounds
+    assert s[0] == pytest.approx(1.1, abs=0.02)
+    A = _true_matrix(mesh, np.radians(30), [3.0, 3.0, 3.0], [1.0, -0.5, 0.0])
+    big = _seen(mesh, A, np.array([1.0, 0.6, 0.5]))
+    np.testing.assert_allclose(icp.fit_asset(mesh, big, fit_box(big)).scale, [2.0] * 3)
+    # no scale: placed only
+    fit = icp.fit_asset(mesh, pts, fit_box(pts), icp.Config(fit_scale="none"))
+    np.testing.assert_array_equal(fit.scale, [1.0, 1.0, 1.0])
+    with pytest.raises(ValueError, match="fit_scale"):
+        icp.Config(fit_scale="stretch")
+
+
+def test_fit_asset_recovers_stretch_when_asked():
     mesh = _cabinet()
     A = _true_matrix(mesh, np.radians(30), [1.2, 0.8, 1.1], [1.0, -0.5, 0.0])
     pts = _seen(mesh, A, np.array([1.0, 0.6, 0.5]))  # front-left, from above
     box = fit_box(pts)
-    fit = icp.fit_asset(mesh, pts, box)
+    fit = icp.fit_asset(mesh, pts, box, icp.Config(fit_scale="axes"))
     assert _vertex_error(mesh, fit.matrix, A) < 0.03
     assert fit.inliers > 0.7 and not fit.ambiguous
     assert np.degrees(fit.yaw) % 360 == pytest.approx(30, abs=1.5)
@@ -253,3 +282,277 @@ def test_run_placement_script(tmp_path):
     assert (tmp_path / "placed.ply").is_file()
     again = subprocess.run(cmd[:-1], capture_output=True, text=True, check=False)
     assert "skipping" in again.stdout
+
+
+# --- room step (placement/walls.py)
+
+
+def _walls_room(yaw_deg=30.0, observed=("-x", "+x", "-y", "+y")):
+    """A 4 x 3 m room turned by yaw_deg: x in [-2, 2], y in [-1.5, 1.5] in its frame."""
+    from real2proc.io.room import Room, Wall
+
+    pos = {"-x": -2.0, "+x": 2.0, "-y": -1.5, "+y": 1.5}
+    return Room(np.eye(4), "living-room", float(np.radians(yaw_deg)), 2.6, False,
+                [Wall(s, p, s in observed) for s, p in pos.items()])  # fmt: skip
+
+
+def _item(
+    room, oid, center_room, yaw_rel_deg=0.0, size=(0.6, 0.4, 0.8), points=None, generator="cabinet"
+):
+    """A box asset (bottom at z = 0) at a room-frame xy centre, turned yaw_rel_deg from
+    the room's axes."""
+    from real2proc.placement import walls
+
+    box = trimesh.creation.box(size)
+    box.apply_translation([0, 0, size[2] / 2])
+    c = room.pose()[:2, :2] @ np.asarray(center_room, dtype=float)
+    M = np.eye(4)
+    M[:3, :3] = icp._rz(room.yaw + np.radians(yaw_rel_deg))
+    M[:2, 3] = c
+    pts = np.zeros((0, 3)) if points is None else points
+    return walls.Item(oid, M, np.asarray(box.vertices), pts, generator)
+
+
+def _room_xy(room, it, M):
+    from real2proc.placement import walls
+
+    fp = walls.footprint(it, M, room)
+    return fp.min(0), fp.max(0)
+
+
+def test_walls_push_through_observed_wall_by_overhang():
+    from real2proc.placement import walls
+
+    room = _walls_room()
+    cfg = walls.Config(snap_yaw_deg=0, back_to_wall=0)
+    # 0.6 wide along x, centred at x = 1.9: 0.2 past the +x wall at 2.0
+    it = _item(room, 0, [1.9, 0.0])
+    r = walls.fit_inside(room, [it], set(), cfg)[0]
+    lo, hi = _room_xy(room, it, r["matrix"])
+    assert hi[0] == pytest.approx(2.0 - cfg.clearance, abs=1e-6)
+    assert r["info"]["pushed_in"] == pytest.approx(0.2 + cfg.clearance, abs=1e-4)
+    np.testing.assert_allclose(r["matrix"][:3, :3], it.matrix[:3, :3])  # turn, size kept
+    assert r["matrix"][2, 3] == it.matrix[2, 3]
+    # a corner: both walls
+    it = _item(room, 1, [-1.9, -1.4])
+    lo, _ = _room_xy(room, it, walls.fit_inside(room, [it], set(), cfg)[1]["matrix"])
+    np.testing.assert_allclose(lo, [-2.0 + cfg.clearance, -1.5 + cfg.clearance], atol=1e-6)
+    # inside already, or in an opening: not touched
+    it = _item(room, 2, [0.0, 0.0])
+    assert walls.fit_inside(room, [it], set(), cfg)[2]["info"] == {}
+    assert walls.fit_inside(room, [_item(room, 3, [1.9, 0])], {3}, cfg) == {}
+
+
+def test_walls_points_past_a_guessed_wall_grow_the_room():
+    from real2proc.placement import walls
+
+    room = _walls_room(observed=("-x", "-y", "+y"))  # +x guessed
+    cfg = walls.Config(snap_yaw_deg=0, back_to_wall=0)
+    # the object's own points reach x = 2.3 in the room frame: past the guessed wall
+    rng = np.random.default_rng(0)
+    xy = np.c_[rng.uniform(1.8, 2.3, 500), rng.uniform(-0.2, 0.2, 500)]
+    pts = np.c_[xy @ room.pose()[:2, :2].T, rng.uniform(0, 0.8, 500)]
+    it = _item(room, 0, [2.0, 0.0], points=pts)  # reaches x = 2.3 too
+    M0 = it.matrix.copy()
+    r = walls.fit_inside(room, [it], set(), cfg)[0]
+    assert room.wall("+x").position > 2.3
+    assert room.info["grown_by_placement"]["+x"] > 0.3
+    assert "pushed_in" not in r["info"]  # the room grew around it instead
+    np.testing.assert_allclose(r["matrix"], M0)
+    # an observed wall never moves: the asset does
+    room = _walls_room()
+    r = walls.fit_inside(room, [_item(room, 0, [2.05, 0.0], points=pts)], set(), cfg)[0]
+    assert room.wall("+x").position == 2.0 and "grown_by_placement" not in room.info
+    assert r["info"]["pushed_in"] > 0.3
+
+
+def test_walls_flag_an_asset_longer_than_the_room():
+    from real2proc.placement import walls
+
+    room = _walls_room()
+    it = _item(room, 0, [0.0, 1.0], size=(5.0, 0.4, 0.8))  # 5 m along a 4 m room
+    r = walls.fit_inside(room, [it], set(), walls.Config(snap_yaw_deg=0, back_to_wall=0))[0]
+    assert r["info"]["too_big"] == ["x"]
+    np.testing.assert_allclose(r["matrix"], it.matrix)
+
+
+def test_walls_square_and_back_against_the_wall():
+    from real2proc.placement import walls
+
+    room = _walls_room()
+    cfg = walls.Config()
+    # turned 6 degrees off the walls, back 0.2 m from the +y wall
+    it = _item(room, 0, [0.0, 1.5 - 0.2 - 0.2], yaw_rel_deg=6.0, size=(1.2, 0.4, 0.8))
+    r = walls.fit_inside(room, [it], set(), cfg)[0]
+    assert r["info"]["snapped_deg"] == pytest.approx(-6.0, abs=1e-3)
+    assert icp._rz(room.yaw)[:2, :2] == pytest.approx(r["matrix"][:2, :2])
+    _, hi = _room_xy(room, it, r["matrix"])
+    assert hi[1] == pytest.approx(1.5 - cfg.clearance, abs=1e-6)
+    assert r["info"]["against_wall"]["side"] == "+y"
+    # too far from the wall, too small, too far from square, a guessed wall, or not wall
+    # furniture: stays
+    for kw, center, yaw, room_ in [
+        ({}, [0.0, 0.5], 0.0, _walls_room()),
+        ({"size": (0.3, 0.3, 0.3)}, [0.0, 1.3], 0.0, _walls_room()),
+        ({}, [0.0, 1.0], 20.0, _walls_room()),
+        ({}, [0.0, 1.1], 0.0, _walls_room(observed=("-x", "+x", "-y"))),
+        ({"generator": "chair"}, [0.0, 1.1], 0.0, _walls_room()),
+    ]:
+        it = _item(
+            room_,
+            0,
+            center,
+            yaw_rel_deg=yaw,
+            size=kw.get("size", (1.2, 0.4, 0.8)),
+            generator=kw.get("generator", "cabinet"),
+        )
+        info = walls.fit_inside(room_, [it], set(), cfg)[0]["info"]
+        assert "against_wall" not in info and "snapped_deg" not in info
+
+
+# --- what objects stand on (placement/support.py)
+
+
+def _desk(top=0.75, size=(1.2, 0.6)):
+    """A table: a 3 cm top at ``top`` on four legs."""
+    parts = []
+    plate = trimesh.creation.box([size[0], size[1], 0.03])
+    plate.apply_translation([0, 0, top - 0.015])
+    parts.append(plate)
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            leg = trimesh.creation.box([0.04, 0.04, top - 0.03])
+            leg.apply_translation([sx * (size[0] / 2 - 0.05), sy * (size[1] / 2 - 0.05),
+                                   (top - 0.03) / 2])  # fmt: skip
+            parts.append(leg)
+    return trimesh.util.concatenate(parts)
+
+
+def test_rest_on_reaches_down_to_the_base():
+    from real2proc.placement.obb import Box
+    from real2proc.placement.support import rest_on
+
+    # a cabinet whose bottom 14 cm was not seen: on the floor, full height
+    cab = Box(np.array([0.0, 0.0, (0.14 + 1.85) / 2]), 0.0, np.array([0.5, 1.0, 1.71]), False, 9)
+    b = rest_on(cab, 0.0)
+    assert b.bottom == 0.0 and b.size[2] == pytest.approx(1.85) and b.on_floor
+    # a bin seen below the floor keeps its height, on the floor
+    bin_ = Box(np.array([0.0, 0.0, -0.625]), 0.0, np.array([0.3, 0.3, 0.43]), False, 9)
+    b = rest_on(bin_, 0.0)
+    assert b.bottom == 0.0 and b.size[2] == pytest.approx(0.43)
+    # a box seen from 0.80 on a desk at 0.75: down to the desk, not on the floor
+    box = Box(np.array([0.0, 0.0, 0.9]), 0.0, np.array([0.3, 0.3, 0.2]), False, 9)
+    b = rest_on(box, 0.75)
+    assert b.bottom == pytest.approx(0.75) and b.size[2] == pytest.approx(0.25) and not b.on_floor
+    # a box seen 1.5 m up, put on the floor with a 0.3 m limit: dropped at its own height
+    high = Box(np.array([0.0, 0.0, 1.6]), 0.0, np.array([0.3, 0.3, 0.2]), False, 9)
+    b = rest_on(high, 0.0, max_extend=0.3)
+    assert b.bottom == 0.0 and b.size[2] == pytest.approx(0.2)
+
+
+def test_surface_choose_and_slide():
+    from real2proc.placement.support import Config, choose, slide_onto, surface
+
+    cfg = Config()
+    yaw = np.radians(30)
+    R = icp._rz(yaw)
+    desk = _desk().vertices @ R.T + [1.0, 0.5, 0.0]
+    s = surface(3, desk, cfg)
+    assert s.height == pytest.approx(0.75) and sorted(s.half * 2) == pytest.approx([0.6, 1.2])
+
+    def item(local_xy, size=0.2):  # a square footprint in the desk's frame
+        c = np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]]) * size / 2 + local_xy
+        return c @ R[:2, :2].T + [1.0, 0.5]
+
+    floor = surface(9, trimesh.creation.box([3, 3, 0.02]).vertices - [0, 0, 0.01], cfg)
+    # seen from 0.80 (its bottom hidden), or sunk to 0.70: on the desk, not the floor
+    assert choose(item([0, 0]), 0.80, [s], cfg) is s
+    assert choose(item([0, 0]), 0.70, [s], cfg) is s
+    assert choose(item([0, 0]), 0.80, [floor, s], cfg) is s  # the closer one
+    # far above it, or beside it: the floor
+    assert choose(item([0, 0]), 1.30, [s], cfg) is None
+    assert choose(item([1.5, 0]), 0.80, [s], cfg) is None
+
+    # a lamp 40% off the desk's end slides until all of it is on the desk
+    xy = item([0.6 + 0.02, 0.0], 0.1)
+    v = np.c_[xy, np.full(4, 0.75)]
+    shift = slide_onto(v, s, cfg)
+    q = (xy + shift - s.center) @ s.axes.T
+    assert (np.abs(q) <= s.half - cfg.clearance + 1e-9).all()
+    assert np.linalg.norm(shift) == pytest.approx(0.07 + cfg.clearance, abs=1e-6)
+    assert not slide_onto(np.c_[item([0, 0]), np.full(4, 0.75)], s, cfg).any()  # on it
+    assert slide_onto(np.c_[item([0, 0], 0.9), np.full(4, 0.75)], s, cfg) is None  # too big
+    # as wide as the desk is deep (0.6): centred on it
+    xy = item([0.0, 0.05], 0.62)
+    q = (xy + slide_onto(np.c_[xy, np.full(4, 0.75)], s, cfg) - s.center) @ s.axes.T
+    assert np.abs(q.min(0) + q.max(0)).min() == pytest.approx(0.0, abs=1e-6)
+
+
+def test_run_placement_furniture_on_floor_items_on_top(tmp_path):
+    """A cabinet seen only above 0.3 m stands on the floor at its full height; a box
+    half off its top ends wholly on it; a second box stacks on the first."""
+    from real2proc.geometry.unproject import save_ply
+    from real2proc.io.geometry import Geometry
+    from real2proc.io.instances import Instances, KeyframeView, ObjectInstance
+    from real2proc.io.programs import ObjectParams, Programs
+
+    d = tmp_path
+    hw = (4, 4)
+    Geometry(
+        [0], hw, np.eye(3)[None], np.eye(3, 4)[None], np.ones((1, *hw)), np.ones((1, *hw)),
+        scale=2.0, gravity=np.array([0.0, 0.0, 1.0]),
+    ).save(d / "geometry.npz")  # fmt: skip
+    floor = {"normal": [0, 0, 1], "offset": 0.1, "num_inliers": 100, "centroid": [0, 0, 0.1]}
+    (d / "scale.json").write_text(json.dumps({"floor": floor}))
+
+    cab = _cabinet()  # 1.24 tall; its top spans x -0.25..0.35, y -0.5..0.5
+    yaw = np.radians(30)
+    R = icp._rz(yaw)
+    A_cab = _true_matrix(cab, yaw, [1.0, 1.0, 1.0], [1.0, 0.5, 0.0])
+    box = trimesh.creation.box([0.3, 0.3, 0.3])
+    box.apply_translation([0, 0, 0.15])
+    # the first box half off the cabinet's +y edge; the second on top of it
+    A_box = _true_matrix(box, yaw, [1.0] * 3, R @ [0.05, 0.5, 0.0] + [1.0, 0.5, 1.24])
+    A_box2 = _true_matrix(box, yaw, [1.0] * 3, R @ [0.05, 0.5, 0.0] + [1.0, 0.5, 1.54])
+    cam = np.array([1.0, 0.6, 0.5])
+    clouds = [_seen(cab, A_cab, cam), _seen(box, A_box, cam, n=6000, outliers=0),
+              _seen(box, A_box2, cam, n=6000, outliers=0)]  # fmt: skip
+    clouds[0] = clouds[0][clouds[0][:, 2] > 0.3]  # the cabinet's bottom is hidden
+    objs = []
+    for i, (g, mesh, pts) in enumerate(zip(["cabinet", "box", "box"], [cab, box, box], clouds)):
+        save_ply(d / f"points/{i}.ply", (pts + [0, 0, 0.2]) / 2.0)
+        (d / f"assets/{i}").mkdir(parents=True)
+        mesh.export(d / f"assets/{i}/m.obj")
+        (d / f"assets/{i}/{g}.urdf").write_text(
+            '<robot name="o"><link name="l"><visual><geometry>'
+            '<mesh filename="m.obj" /></geometry></visual></link></robot>'
+        )
+        o = ObjectInstance(
+            i, g, 1.0, {g: 1.0}, [g], 5, 0.9, [KeyframeView(0, 0.9, [0, 0, 1, 1], 0.1)]
+        )
+        o.points, o.num_points = f"points/{i}.ply", len(pts)
+        objs.append(o)
+    Instances([0], hw, hw, objs, np.zeros((3, 1, *hw), bool)).save(d)
+    Programs("ckpt.pt", [ObjectParams(i, o.generator, {}) for i, o in enumerate(objs)]).save(d)
+
+    script = Path(__file__).parents[1] / "scripts/run_placement.py"
+    out = subprocess.run([sys.executable, str(script), str(d)], capture_output=True, text=True,
+                         check=False)  # fmt: skip
+    assert out.returncode == 0, out.stderr
+    p = Placements.load(d)
+
+    def placed(o, mesh):
+        return mesh.vertices @ o.matrix[:3, :3].T + o.matrix[:3, 3]
+
+    c = placed(p.get(0), cab)
+    assert p.get(0).info["support"] == "floor"
+    assert c[:, 2].min() == pytest.approx(0.0, abs=1e-6)
+    assert c[:, 2].max() == pytest.approx(1.24, abs=0.03)  # full height: not shrunk
+    b = placed(p.get(1), box)
+    assert p.get(1).info["support_id"] == 0 and p.get(1).info["slid_onto_support"] > 0.1
+    assert b[:, 2].min() == pytest.approx(c[:, 2].max(), abs=1e-6)
+    local = (b[:, :2] - [1.0, 0.5]) @ R[:2, :2]  # in the cabinet's frame (yaw 30)
+    assert local[:, 1].max() <= 0.5 + 0.02  # wholly on the top
+    b2 = placed(p.get(2), box)
+    assert p.get(2).info["support_id"] == 1  # stacked
+    assert b2[:, 2].min() == pytest.approx(b[:, 2].max(), abs=1e-6)

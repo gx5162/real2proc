@@ -251,7 +251,8 @@ def test_run_room_script(tmp_path):
         assert room.wall(side).observed, side
         assert room.wall(side).position == pytest.approx(want, abs=0.05), side
     assert not room.wall("-x").observed and room.wall("-x").position < -0.5
-    # the door and the window, measured on their walls; the floor patch is no door
+    # the door and the window, measured on their walls; the floor patch, flat on the
+    # floor, has no height in its closest wall
     by_id = {o.object_id: o for o in room.openings}
     assert sorted(by_id) == [1, 2]
     for oid, (side, a, b, z0, z1) in ((1, DOOR), (2, WINDOW)):
@@ -259,7 +260,7 @@ def test_run_room_script(tmp_path):
         assert o.side == side and o.num_views >= 2
         np.testing.assert_allclose([o.start, o.end, o.bottom, o.top], [a, b, z0, z1], atol=0.1)
     assert by_id[1].kind == "door" and by_id[1].bottom == 0.0
-    assert "not on a wall" in room.info["openings_rejected"]["3"]
+    assert "too small in wall +x" in room.info["openings_rejected"]["3"]
     ply = trimesh.load(tmp_path / "room.ply")
     np.testing.assert_allclose(ply.bounds[:, 2], [0.0, room.height], atol=1e-3)
     again = subprocess.run(cmd[:-1], capture_output=True, text=True, check=False)
@@ -289,6 +290,31 @@ def _placed_box(d: Path, position):
     matrix[:3, 3] = position
     info = {"inliers": 0.9, "score": 0.01, "ambiguous": False}
     Placements(np.eye(4), True, [Placement(0, "box", "assets/0/box.urdf", matrix, info)]).save(d)
+
+
+def test_openings_go_in_the_closest_wall():
+    """A door 0.4 m in front of a wall the scan never saw still goes in that wall, as
+    wide and tall as the door, where it is along the wall."""
+    from real2proc.room.openings import Config, locate
+
+    room = _room()  # -x not seen, at -1.0 in the room frame
+    rng = np.random.default_rng(0)
+    R = np.eye(3)
+    R[:2, :2] = _rot(YAW)
+    n = 3000
+    q = np.c_[np.full(n, -0.6), rng.uniform(0.2, 1.1, n), rng.uniform(0.05, 2.0, n)]
+    pts = q @ R.T
+    cam = np.array([0.8, 0.6, 1.4]) @ R.T
+    rays = (np.repeat(cam[None], n, 0), pts - cam, np.arange(n) % 4)
+    o, why = locate(room, 7, "door", pts, rays, Config())
+    assert why == "" and o.side == "-x" and o.wall_dist == pytest.approx(0.4, abs=0.01)
+    np.testing.assert_allclose([o.start, o.end, o.bottom, o.top], [0.2, 1.1, 0.0, 2.0], atol=0.05)
+    # the same door 0.1 m behind the seen +x wall (at 2.0): in that wall
+    q[:, 0] = 2.1
+    pts = q @ R.T
+    o, why = locate(room, 7, "window", pts, (np.repeat(cam[None], n, 0), pts - cam,
+                                             np.arange(n) % 4), Config())  # fmt: skip
+    assert o.side == "+x" and o.bottom < 0.25 and o.top > 1.8  # measured on the wall's face
 
 
 def test_wall_pieces_and_opening_matrix():
@@ -382,6 +408,16 @@ def test_room_in_assembly(tmp_path):
     links = ET.parse(tmp_path / "sim/room.urdf").getroot().findall("link/collision")
     assert len(links) == 6 + 3
 
+    # a window in no wall is left out, never left standing in the room
+    from real2proc.io.programs import ObjectParams, Programs
+
+    Programs("ckpt.pt", [ObjectParams(0, "window", {}, seed=7)]).save(tmp_path)
+    room.openings = []
+    room.info["openings_rejected"] = {"0": "window: not on a wall"}
+    room.save(tmp_path)
+    scene = compose(tmp_path, write_sim=False, log=lambda *a: None)
+    assert scene.objects == [] and "in no wall" in scene.skipped[0]
+
 
 BLEND_CHECK = """
 import json, sys, numpy as np
@@ -398,7 +434,7 @@ inv = np.linalg.inv(room.pose())
 out = {}
 for o in bpy.data.objects:
     kind = o.name.rsplit(".", 1)[-1]
-    if o.type == "MESH" and kind in ("floor", "wall", "ceiling"):
+    if o.type == "MESH" and kind in ("floor", "wall", "ceiling", "exterior", "exterior_roof"):
         mw = np.array(o.matrix_world)
         v = np.array([x.co for x in o.data.vertices]) @ mw[:3, :3].T + mw[:3, 3]
         v = v @ inv[:3, :3].T
@@ -408,6 +444,9 @@ skirt = [o for c in bpy.data.collections if c.name == "skirting" for o in c.obje
 z = [((np.array(o.matrix_world) @ np.r_[np.array(o.bound_box).mean(0), 1])[2], o.hide_viewport)
      for o in skirt]
 out["skirting"] = z
+# highest point of each skirting board: no stray boolean faces up the doorway
+out["skirting_top"] = sorted(max((np.array(o.matrix_world) @ np.r_[v.co, 1])[2]
+                                 for v in o.data.vertices) for o in skirt)
 from mathutils import Vector
 bpy.context.view_layer.update()
 dg = bpy.context.evaluated_depsgraph_get()
@@ -437,10 +476,18 @@ def test_room_build_blend(tmp_path):
     assert out.returncode == 0, out.stderr[-3000:]
     res = json.loads(next(x for x in out.stdout.splitlines() if x.startswith('{"room"')))["room"]
     skirting = res.pop("skirting")
+    assert res.pop("skirting_top")[0] < 0.3  # the floor's, also beside the doorway
     # the doorway is cut through the wall and the skirting; the wall beside it is whole
     rays = res.pop("rays")
     assert rays["door"] is None and rays["door_floor"] is None
     assert rays["beside"].endswith(".wall")
+    # the walls' outside is shown, in the wall's material; the roof is hidden in the
+    # viewport with the ceiling (both render)
+    ext, roof = res.pop("exterior"), res.pop("exterior_roof")
+    assert not ext[2] and not ext[3] and ext[4] == res["wall"][4]
+    assert roof[2] and not roof[3] and roof[4] == res["wall"][4]
+    assert roof[0][2] == pytest.approx(roof[1][2]) and roof[0][2] > room.height  # flat, on top
+    assert ext[1][2] <= room.height + 0.2 + 1e-3  # no roof left above the walls
     assert set(res) == {"floor", "wall", "ceiling"}
     # skirting boards along the floor (shown) and the ceiling (hidden with it)
     assert len(skirting) == 2

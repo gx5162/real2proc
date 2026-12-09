@@ -200,15 +200,28 @@ pip install -e ".[instances]"
 python scripts/run_instances.py outputs/scenes/kitchen --video video.mp4
 ```
 
-SAM 3 detects and tracks the text prompts in `configs/instances.yaml` (one or more per
-Infinigen generator, plus look-alikes to ignore) on every 2nd video frame. Tracks of the
-same object are merged, each object's category is voted over all frames, and a door
-whose mask lies inside a cabinet's (or a fridge's, an oven's ..) in most keyframes is
-dropped: SAM 3 finds cabinet doors as "door", and a room door is never inside another
-object (`embedded` in the config; dropped objects are listed in `instances.json`). The
-scene directory gets `instances.json`, `masks.npz` (keyframe masks aligned with
-`geometry.npz`; format in `src/real2proc/io/instances.py`), RGBA crops in `crops/<id>/`
-and object point clouds in `points/<id>.ply`.
+Objects are found in 3D from SAM 3's 2D masks, with no tracking. SAM 3 detects the
+text prompts in `configs/instances.yaml` (one or more per Infinigen generator, plus
+look-alikes to ignore) in each keyframe on its own. Two masks are one object when the
+other views that see both of them put them in one mask (a majority for masks of the
+same type, nearly all for different types: `graph` in the config). Each object's type
+is voted over its masks, and an object voted a look-alike is dropped. Then every
+voxel of the fused scene goes to the object whose masks cover it in most of the views
+that see it (the smallest mask, when nested: a box on a dresser; `lift` in the
+config). An object is the points of its voxels; one left with none (every view puts
+them in other objects) is dropped. Crops come from the keyframes where most of the
+object is visible (not hidden, not out of view) and its mask agrees with its 3D
+points. With `complete: true`, a crop shows the whole object: the parts hidden behind
+something or past the image edge are painted from its 3D points, and the photo is kept
+where the object is seen (`instances/complete.py`). The scene directory gets `instances.json`, `masks.npz` (keyframe masks aligned
+with `geometry.npz`; format in `src/real2proc/io/instances.py`), RGBA crops in
+`crops/<id>/` and object point clouds in `points/<id>.ply`. `instances.json` also
+lists every SAM 3 detection, its prompt and the object it went into (or why none).
+
+This takes about a minute and 2 GB of GPU memory. SAM 3's raw detections are kept in
+`sam3_keyframes.npz`; `--force --reuse-detections` redoes only the 3D part (seconds),
+to try other `aggregate` settings. The process holds at most 60% of the GPU and stops
+if free RAM falls below 4 GB.
 
 ### Scale and gravity
 
@@ -242,11 +255,12 @@ fitted to the scan with every object removed, snapped to a rectangle; on each si
 outermost wall wins (inner planes are furniture). A side the video never saw is closed
 just past everything seen and the cameras. The ceiling is the scan's, else 2.6 m. The
 room type (Infinigen's: `kitchen` if a fridge, oven etc. was found, else
-`living-room`) picks the materials. Objects found as doors or windows are placed in
-their wall when they are in one (within 15 cm of its plane): the opening is measured
-by casting their masks onto the wall, and a door must reach the floor and be
-door-sized. Cabinet doors stand in front of the wall and are listed as rejected, with
-the reason. The wall, floor and ceiling materials are the Infinigen (class, seed) that
+`living-room`) picks the materials. Every object found as a door or window goes in its
+closest wall, seen or not, where it is along that wall; no wall moves. The opening is
+measured by casting its masks onto the wall (onto a plane through the object instead
+when it stands more than 15 cm in front of the wall: an unseen wall is only a guess),
+and a door starts at the floor. Cabinet doors are merged into their cabinets in stage
+B. The wall, floor and ceiling materials are the Infinigen (class, seed) that
 look most like crops of those surfaces in the keyframes: the class by DINOv2 features
 (smooth plaster, tiles, wood), then its seed by colour. They are matched against a
 library of Infinigen renders that is built in `data/room_materials/` on first use
@@ -281,10 +295,32 @@ python scripts/run_placement.py outputs/scenes/kitchen --ply
 Per object, in metres with +z up and the floor at z = 0: an upright box around its
 points gives a first yaw, position and size; the exported asset's mesh (URDF, every
 joint closed) is then fitted to the points by ICP from four quarter turns, solving for
-yaw, position and per-axis stretch. Objects touching the floor stay on it; others rest
-on their lowest seen point. Writes `placements.json` (a 4x4 per object plus fit
-quality; format in `src/real2proc/io/placements.py`); a stretch far from 1 means stage
-C got the size wrong, and `AMBIGUOUS` means another turn fits almost as well. `--ply`
+yaw and position. The size is one scale for all three axes, the measured height (floor
+or lowest seen point to the top) over the asset's, within 0.5-2x, so the asset keeps
+its proportions. It is not fitted: only the seen points pull on the asset, so surface
+without points costs nothing and a fitted size only grows; a stretch per axis also
+distorts handles and legs (`icp.fit_scale`: `uniform`, `none` or `axes`).
+What each object stands on (`placement/support.py`, `support:` in the config):
+furniture is fitted first and always stands on the floor, its height measured from the
+floor to its top (scans rarely see the bottom of anything). Small items (boxes, lamps,
+bins, microwaves...) come next, lowest first: each stands on the top of the furniture
+or box under it whose height is closest to its lowest seen point (from 0.3 m below to
+0.15 m above), else on the floor, and slides until all of it is on that top; boxes
+stack. A small item's bottom reaches down at most 0.3 m; further, it keeps its own
+height.
+
+With `room.json`, every asset is then kept inside the walls (`placement/walls.py`,
+`room:` in the config). A wall the video never saw only closes the room past what was
+seen, so if an object's own points lie past it, that wall moves out (`room.json` is
+updated); seen walls never move. Yaws within 10° of the room's axes are squared to
+them. An asset sticking out past a wall slides straight back in, keeping its turn and
+size; one longer than the room is flagged and left. Wall furniture (shelves, cabinets,
+desks, beds...) within 0.3 m of a seen wall and square to it slides back against it,
+since scans often see only its front. Doors and windows in openings are left to
+assembly. Objects overlapping each other are not handled. Writes
+`placements.json` (a 4x4 per object plus fit quality; format in
+`src/real2proc/io/placements.py`); few inliers mean stage C got the shape or size
+wrong, and `AMBIGUOUS` means another turn fits almost as well. `--ply`
 writes `placed.ply`, the placed assets, to open in MeshLab with `points_upright.ply`
 (`run_scale.py --ply`). Settings in `configs/placement.yaml`.
 
@@ -306,10 +342,12 @@ Writes, in metres with +z up and the floor at z = 0:
   outside), for any viewer.
 - `scene.blend`: every asset rebuilt live by Infinigen from its params, editable,
   named `obj_<id>_<generator>`, joints closed, inside Infinigen's walls, floor,
-  ceiling and skirting boards for `room.json` (the ceiling is hidden in the viewport;
-  it still renders), with the materials `room.json` picked. Doors and windows found
-  in the walls are cut through them (and the skirting) and filled with the stage C
-  asset of that object, stretched to the opening, instead of its stage D placement.
+  ceiling and skirting boards for `room.json`, with the materials `room.json` picked.
+  The walls are solid (0.2 m, their outside in the wall's material); the ceiling and
+  roof are hidden in the viewport (they still render). Doors and windows are
+  cut through the walls (and the skirting) and filled with the stage C asset of that
+  object, stretched to the opening, instead of its stage D placement; one in no wall
+  is left out.
 - `sim/room.urdf`: the room as static slabs, with holes for the doors and windows.
 
 Without `room.json` (no `run_room.py`) there is a plain floor instead of the room.

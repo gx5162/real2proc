@@ -65,8 +65,11 @@ class Instances:
     source_size: tuple[int, int]  # (H, W) of the video frames the crops come from
     objects: list[ObjectInstance]
     masks: np.ndarray  # (num_objects, N, H, W) bool
-    # objects found but left out, with why (e.g. a cabinet's door: aggregate.embedded)
+    # objects found but left out: generator and why (instances.lift)
     dropped: list[dict] = field(default_factory=list)
+    # every SAM 3 detection ("track"): prompt, score, keyframes, the object it went
+    # into (or why none) per keyframe (instances.maskgraph)
+    tracks: list[dict] = field(default_factory=list)
 
     def __post_init__(self):
         self.frame_ids = np.asarray(self.frame_ids, dtype=np.int64)
@@ -107,6 +110,7 @@ class Instances:
             "source_size": list(self.source_size),
             "objects": [asdict(o) for o in self.objects],
             "dropped": self.dropped,
+            "tracks": self.tracks,
         }
         (scene_dir / JSON_NAME).write_text(json.dumps(meta, indent=2))
         np.savez_compressed(
@@ -133,4 +137,5 @@ class Instances:
             objects=[ObjectInstance.from_dict(o) for o in meta["objects"]],
             masks=masks.reshape(shape),
             dropped=meta.get("dropped", []),
+            tracks=meta.get("tracks", []),
         )

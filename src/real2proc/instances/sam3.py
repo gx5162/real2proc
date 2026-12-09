@@ -1,23 +1,19 @@
-"""SAM 3 video wrapper (Hugging Face ``transformers``): frames + text prompts -> Tracks.
+"""SAM 3 image wrapper (Hugging Face ``transformers``): keyframes + text prompts -> Tracks.
 
 Needs ``transformers`` with SAM 3 (>= 5.x; see pyproject's ``instances`` extra) and
 access to the gated ``facebook/sam3`` checkpoint (README, "Model checkpoints").
 Written against transformers 5.25.1.
 
-Every prompt is detected and tracked in one pass. Each SAM 3 object belongs to the
-prompt that found it; objects of different prompts may overlap (the same cabinet found
-as "cabinet" and "cupboard"), which ``aggregate`` merges.
-
-Memory: the session keeps every frame's outputs for every object (it is built for
-interactive use: clicks on any past frame, tracking backwards), ~3.4 MB per object
-per frame, never freed: a 6000-object-frame video fills a 16 GB GPU. Tracking only
-looks back a few frames, so ``prune_session`` drops the rest after every frame, which
-keeps the stored outputs bounded by the number of objects alone.
+Every prompt is detected in every keyframe on its own (no tracking); each detection
+belongs to the prompt that found it. Detections of different prompts may overlap (the
+same cabinet found as "cabinet" and "cupboard"); which are one object is decided in 3D
+(``instances.lift``).
 """
 
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -26,12 +22,22 @@ from real2proc.instances.aggregate import Detection, Tracks
 DEFAULT_MODEL = "data/checkpoints/sam3"
 
 
-class Sam3Tracker:
-    def __init__(self, model: str = DEFAULT_MODEL, device: str = "cuda"):
+class Sam3Detector:
+    """SAM 3 on single images (no tracking): every prompt on every frame on its own.
+
+    Each detection is its own "track" in the returned ``Tracks`` (one mask, one frame):
+    which detections are one object is decided later in 3D (``instances.lift``). Memory
+    is that of one image: the image is encoded once and every prompt reuses it."""
+
+    def __init__(self, model: str = DEFAULT_MODEL, device: str = "cuda", gpu_fraction: float = 0.6):
         """model: a local folder (``hf download facebook/sam3 --local-dir ...``) or a
-        Hugging Face id, which downloads into the Hugging Face cache."""
+        Hugging Face id. gpu_fraction: the most of the GPU this process may hold (the
+        GPU may also drive the display); at the cap, PyTorch frees its cache instead."""
+        import os
+
+        os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
         import torch
-        from transformers import Sam3VideoModel, Sam3VideoProcessor
+        from transformers import Sam3Model, Sam3Processor
 
         path = Path(model)
         local = path.is_absolute() or path.parts[0] in ("data", ".", "..")
@@ -40,125 +46,72 @@ class Sam3Tracker:
                 f"no SAM 3 checkpoint in {model} (see README, 'Model checkpoints')"
             )
         self.device = device
+        if device.startswith("cuda") and gpu_fraction < 1:
+            index = torch.device(device).index
+            torch.cuda.set_per_process_memory_fraction(
+                gpu_fraction, torch.cuda.current_device() if index is None else index
+            )
         self.dtype = torch.bfloat16 if device.startswith("cuda") else torch.float32
-        self.model = Sam3VideoModel.from_pretrained(model).to(device, dtype=self.dtype).eval()
-        self.processor = Sam3VideoProcessor.from_pretrained(model)
+        # the video checkpoint holds the detector too (Sam3Model reads its detector_config)
+        self.model = Sam3Model.from_pretrained(model).to(device, dtype=self.dtype).eval()
+        self.processor = Sam3Processor.from_pretrained(model)
 
-    def track(
+    def detect(
         self,
         frames: list[np.ndarray],
         frame_ids,
         prompts: list[str],
-        keep_masks_for=(),
-        min_score: float = 0.0,
+        min_score: float = 0.4,
         progress: bool = True,
     ) -> Tracks:
-        """Detect and track every prompt through ``frames`` (RGB uint8, in video order).
-
-        frame_ids: the video frame index of each frame. Full-resolution masks are kept
-        only for frame ids in ``keep_masks_for`` (the keyframes); every other frame
-        keeps only score, box and area. Detections below ``min_score`` are dropped.
-        """
+        """Detect every prompt in every frame (RGB uint8); full-resolution masks.
+        Detections below ``min_score`` are dropped."""
         import torch
 
         frame_ids = [int(i) for i in frame_ids]
         if len(frame_ids) != len(frames):
             raise ValueError("frames and frame_ids differ in length")
-        keep = {int(i) for i in keep_masks_for}
         h, w = frames[0].shape[:2]
-
-        session = self.processor.init_video_session(
-            video=frames,
-            inference_device=self.device,
-            processing_device="cpu",
-            video_storage_device="cpu",  # frames stay in RAM, not on the GPU
-            dtype=self.dtype,
-        )
-        self.processor.add_text_prompt(session, prompts)
-        tracker_cfg = self.model.config.tracker_config
-        recent = tracker_cfg.num_maskmem + 1  # non-conditioning frames whose memory is kept
-        cond = tracker_cfg.max_cond_frame_num  # conditioning frames kept per object
-
         tracks = Tracks(frame_ids=frame_ids, source_size=(h, w))
         with torch.inference_mode():
-            for out in self.model.propagate_in_video_iterator(
-                inference_session=session, show_progress_bar=progress
-            ):
-                prune_session(session, recent, cond)
+            text = self.processor(text=prompts, return_tensors="pt").to(self.device)
+            text_embeds = self.model.get_text_features(
+                input_ids=text["input_ids"], attention_mask=text["attention_mask"]
+            )
+            for n, (fid, frame) in enumerate(zip(frame_ids, frames)):
                 check_free_ram()
-                r = self.processor.postprocess_outputs(session, out)
-                fid = frame_ids[out.frame_idx]
-                for prompt, ids in r["prompt_to_obj_ids"].items():
-                    for oid in ids:
-                        tracks.prompt.setdefault(int(oid), prompt)
-                obj_ids = r["object_ids"].tolist()
-                scores = r["scores"].float().cpu().numpy()
-                boxes = r["boxes"].float().cpu().numpy()
-                masks = r["masks"]
-                for k, oid in enumerate(obj_ids):
-                    if scores[k] < min_score:
-                        continue
-                    m = masks[k]
-                    area = float(m.float().mean())
-                    if area == 0:
-                        continue
-                    tracks.detections.append(
-                        Detection(int(oid), fid, float(scores[k]), area, boxes[k].tolist())
+                img = self.processor(images=frame, return_tensors="pt").to(self.device)
+                vision = self.model.get_vision_features(
+                    pixel_values=img["pixel_values"].to(self.dtype)
+                )
+                for p, prompt in enumerate(prompts):
+                    # the model reads only pooler_output (the projected text tokens)
+                    emb = SimpleNamespace(pooler_output=text_embeds.pooler_output[p : p + 1])
+                    out = self.model(
+                        vision_embeds=vision,
+                        text_embeds=emb,
+                        attention_mask=text["attention_mask"][p : p + 1],
                     )
-                    if fid in keep:
-                        tracks.masks.setdefault(fid, {})[int(oid)] = m.cpu().numpy().astype(bool)
+                    r = self.processor.post_process_instance_segmentation(
+                        out, threshold=min_score, target_sizes=[(h, w)]
+                    )[0]
+                    scores = r["scores"].float().cpu().numpy()
+                    boxes = r["boxes"].float().cpu().numpy()
+                    for k in range(len(scores)):
+                        m = r["masks"][k].cpu().numpy().astype(bool)
+                        area = float(m.mean())
+                        if area == 0:
+                            continue
+                        t = len(tracks.prompt)
+                        tracks.prompt[t] = prompt
+                        tracks.detections.append(
+                            Detection(t, fid, float(scores[k]), area, boxes[k].tolist())
+                        )
+                        tracks.masks.setdefault(fid, {})[t] = m
+                if progress:
+                    print(f"  keyframe {n + 1}/{len(frames)}: {len(tracks.prompt)} detections",
+                          flush=True)  # fmt: skip
         return tracks
-
-
-# what a stored frame output holds that tracking may read again: the mask memory (read
-# for the last num_maskmem - 1 frames and the max_cond_frame_num closest conditioning
-# frames), pred_masks (re-read only for the frame being processed). high_res_masks is
-# the memory encoder's input, used on its own frame only. The object pointer and score
-# (a few KB) are never dropped: pointers are read from the last 16 frames.
-HEAVY_KEYS = ("maskmem_features", "maskmem_pos_enc", "pred_masks")
-
-
-def prune_session(session, recent: int, cond: int) -> int:
-    """Drop stored SAM 3 outputs that forward tracking never reads again; returns how
-    many tensors were dropped.
-
-    Per object: ``high_res_masks`` of every frame but the newest; the heavy outputs of
-    non-conditioning frames older than the newest ``recent``, and of conditioning frames
-    (where a detection re-anchored the object) but the newest ``cond``. Tracking reads
-    the mask memory of the last ``num_maskmem - 1`` frames and of the ``cond`` closest
-    conditioning frames (``Sam3TrackerVideoModel._gather_memory_frame_outputs``); going
-    forward, the closest are the newest. Entries stay (with pointer and score) so the
-    session's bookkeeping is untouched; a dropped tensor read again would be a KeyError,
-    not a silent change. Only for one forward pass: not for clicks on past frames or
-    tracking backwards.
-    """
-    dropped = 0
-    for per_obj in session.output_dict_per_obj.values():
-        newest = max((f for outs in per_obj.values() for f in outs), default=None)
-        for storage, outs in per_obj.items():
-            frames = sorted(outs)
-            keep = frames[-(cond if storage == "cond_frame_outputs" else recent) :]
-            for f in frames:
-                out = outs[f]
-                old = [k for k in HEAVY_KEYS if k in out] if f not in keep else []
-                if f != newest and "high_res_masks" in out:
-                    old.append("high_res_masks")
-                for k in old:
-                    del out[k]
-                dropped += len(old)
-                if f in keep and f != newest:
-                    _own_storage(out)
-    return dropped
-
-
-def _own_storage(out: dict):
-    """Copy kept tensors that are slices of a bigger one: the mask memory of a frame is
-    stored as one slice per object of a tensor over all objects, and one kept slice
-    would keep the whole tensor alive."""
-    for k in HEAVY_KEYS:
-        v = out.get(k)
-        if v is not None and v.untyped_storage().nbytes() > v.numel() * v.element_size():
-            out[k] = v.clone()
 
 
 def check_free_ram(min_gb: float = 4.0):

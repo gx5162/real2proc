@@ -244,15 +244,45 @@ co, _ = face_vertices(obj)
 bpy.data.objects.remove(obj, do_unlink=True)
 pose = np.eye(4); pose[:3, :3] = [[0, -1, 0], [1, 0, 0], [0, 0, 1]]; pose[:3, 3] = [2, 1, 0]
 o = SceneObject(0, "box", 0, params, pose, [1.5, 1.0, 0.5])
-build_blend(d, Scene(np.eye(4), False, [o]), log=lambda *a: None)
+desk_params = sample_params("desk", 1)  # static furniture: a plain mesh, no joints
+desk = build_asset("desk", desk_params, seed=0)
+desk_co, _ = face_vertices(desk)
+bpy.data.objects.remove(desk, do_unlink=True)
+pose2 = np.eye(4); pose2[:3, 3] = [-2, 0, 0]
+o2 = SceneObject(1, "desk", 0, desk_params, pose2, [1.0, 1.0, 1.0])
+bad = SceneObject(2, "box", 0, params, np.eye(4), [1.0, 1.0, 1.0])
+from infinigen.core.sim import kinematic_compiler
+compile_ = kinematic_compiler.compile
+calls = []
+def flaky(obj):  # the 2nd compile (object 2, after it was built) fails
+    calls.append(obj)
+    if len(calls) == 2:
+        raise RuntimeError("boom")
+    return compile_(obj)
+kinematic_compiler.compile = flaky
+log = []
+build_blend(d, Scene(np.eye(4), False, [o, o2, bad]), log=log.append)
 bpy.ops.wm.open_mainfile(filepath=str((d / "scene.blend").resolve()))
+
+def world_box(ob, co):
+    got, _ = face_vertices(ob)
+    mw = np.array(ob.matrix_world)
+    got = got @ mw[:3, :3].T + mw[:3, 3]
+    return [got.min(0).tolist(), got.max(0).tolist()]
+
 ob = bpy.data.objects["obj_0_box"]
-got, _ = face_vertices(ob)
-mw = np.array(ob.matrix_world)
-got = got @ mw[:3, :3].T + mw[:3, 3]
 want = co @ o.matrix()[:3, :3].T + o.matrix()[:3, 3]
-print(json.dumps({"got": [got.min(0).tolist(), got.max(0).tolist()],
+want2 = desk_co @ o2.matrix()[:3, :3].T + o2.matrix()[:3, 3]
+print(json.dumps({"got": world_box(ob, co),
                   "want": [want.min(0).tolist(), want.max(0).tolist()],
+                  "desk": world_box(bpy.data.objects["obj_1_desk"], desk_co),
+                  "desk_want": [want2.min(0).tolist(), want2.max(0).tolist()],
+                  "failed": [x for x in log if "FAILED" in x],
+                  "stray_meshes": sorted(
+                      x.name for x in bpy.data.objects
+                      if x.type == "MESH" and not x.hide_viewport and not any(
+                          x == r or x in r.children_recursive for r in
+                          (bpy.data.objects["obj_0_box"], bpy.data.objects["obj_1_desk"]))),
                   "meta": json.loads(ob["real2proc"])}))
 """
 
@@ -265,3 +295,7 @@ def test_build_blend(tmp_path):
     res = json.loads(next(x for x in out.stdout.splitlines() if x.startswith('{"got"')))
     np.testing.assert_allclose(res["got"], res["want"], atol=1e-4)
     assert res["meta"] == {"id": 0, "generator": "box", "seed": 0}
+    np.testing.assert_allclose(res["desk"], res["desk_want"], atol=1e-4)  # static: built
+    # a failed build leaves nothing behind (no half-built asset at the origin)
+    assert len(res["failed"]) == 1 and "  2  box" in res["failed"][0]
+    assert res["stray_meshes"] == []

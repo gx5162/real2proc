@@ -44,24 +44,21 @@ default_type: living-room
 
 seed: 0
 
-# doors and windows in the walls (real2proc.room.openings)
+# doors and windows in the walls (real2proc.room.openings): each goes in its closest
+# wall, seen or not
 openings:
-  # on a wall: the object's points are at most this far in front of it (median); a
-  # cabinet door stands further out
+  # the opening is measured on the wall's face unless the object's points (median)
+  # stand more than this in front of it: then on the plane through them parallel to it
   on_wall_tol: 0.15
   min_points: 50
-  # the opening is measured by casting every pixel_stride-th mask pixel onto the wall,
-  # between these percentiles of the hits
+  # the opening is measured by casting every pixel_stride-th mask pixel onto that
+  # plane, between these percentiles of the hits
   pixel_stride: 2
   min_hits: 50
   low_percentile: 2.0
   high_percentile: 98.0
-  # a door reaches within door_floor_tol of the floor, is door_min_height tall and
-  # door_width wide; a window is window_min_size each way
-  door_floor_tol: 0.25
-  door_min_height: 1.5
-  door_width: [0.5, 1.6]
-  window_min_size: 0.3
+  # an opening is at least this wide and tall
+  min_size: 0.2
 
 # wall / floor / ceiling materials from the keyframes (real2proc.room.materials)
 materials:

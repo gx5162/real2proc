@@ -18,7 +18,8 @@ With room.json (run_room.py), the room replaces the plain floor: Infinigen's wal
 floor and ceiling in scene.blend, inward-facing quads in scene.glb and static slabs in
 ``sim/room.urdf`` (``assembly.room``). Its doors and windows are holes in the walls,
 filled with the stage C asset of that object, stretched to the opening (its stage D
-placement is not used).
+placement is not used). A door or window that is in no wall is left out: a room door
+standing loose in the room is never right (room.json says why it is in no wall).
 """
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ from real2proc.io.instances import Instances
 from real2proc.io.placements import Placements
 from real2proc.io.programs import Programs
 from real2proc.io.room import JSON_NAME as ROOM_JSON
-from real2proc.io.room import Room
+from real2proc.io.room import OPENING_KINDS, Room
 from real2proc.io.scene import Scene, SceneObject, SceneRoom
 
 SIM_DIR = "sim"
@@ -73,10 +74,16 @@ def compose(
             if urdf.is_file():
                 assets[oid] = (str(urdf.relative_to(scene_dir)), None, {})
                 out.skipped.pop(oid, None)
+    rejected = room.layout.info.get("openings_rejected", {}) if room else {}
     for oid, (asset, matrix, info) in sorted(assets.items()):
         prog = programs.get(oid)
         if prog is None:
             out.skipped[oid] = "placed but not in params.json (rerun run_placement.py)"
+            continue
+        if room is not None and prog.generator in OPENING_KINDS and oid not in openings:
+            why = rejected.get(str(oid), "not found in a wall")
+            out.skipped[oid] = f"{prog.generator} in no wall, left out ({why})"
+            log(f"  {oid:3d}  {prog.generator:14s} left out: in no wall ({why})")
             continue
         source = {
             "label_confidence": instances.objects[oid].confidence,
@@ -182,6 +189,7 @@ def build_blend(scene_dir: str | Path, scene: Scene, floor_margin: float = 1.0, 
     from mathutils import Matrix
 
     from real2proc.procgen.build import build_asset
+    from real2proc.procgen.generator import get_generator
 
     scene_dir = Path(scene_dir)
     for o in list(bpy.data.objects):
@@ -196,9 +204,13 @@ def build_blend(scene_dir: str | Path, scene: Scene, floor_margin: float = 1.0, 
             with FixedSeed(o.seed):
                 obj = build_asset(o.generator, o.params, seed=o.seed)
                 # every joint to 0 (doors, lids and drawers closed), as in the exported
-                # URDF that stage D fitted; the asset stays live and articulable
-                kinematic_compiler.compile(obj)
+                # URDF that stage D fitted; the asset stays live and articulable. Static
+                # furniture is a plain mesh with no joints: nothing to compile
+                if not get_generator(o.generator).static:
+                    kinematic_compiler.compile(obj)
         except Exception as e:  # noqa: BLE001 -- one failed build must not lose the others
+            for x in set(bpy.data.objects) - before:  # no half-built asset left at the origin
+                bpy.data.objects.remove(x, do_unlink=True)
             log(f"  {o.id:3d}  {o.generator:14s} build FAILED: {type(e).__name__}: {e}")
             continue
         keep = {obj, *obj.children_recursive}
