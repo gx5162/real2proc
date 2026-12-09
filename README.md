@@ -91,7 +91,7 @@ Data is written in DI-PCG's dataset layout: per generator, one folder per object
 python scripts/gen_data.py cabinet --seed 1 -n 100
 python scripts/gen_data.py cabinet --seed 2 -n 10 --split test
 
-# Slurm, one command: all 32 generators x 300 samples (320 GPU tasks x 30, 10% test),
+# Slurm, one command: all 32 generators x 300 samples (64 GPU tasks x 150, 10% test),
 # then the index; every step of a cluster run is in training.md
 scripts/slurm/gen_data.sh /scratch/network/$USER/real2proc/synth/objects
 ```

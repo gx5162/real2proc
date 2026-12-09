@@ -97,9 +97,9 @@ cat slurm_logs/r2p_datagen_*_state.log   # start and end time of each task
 ls $R/synth/test_run/cabinet $R/synth/test_run/chair
 ```
 
-Seconds per sample = (end - start) / 5. At more than ~10 s, give the full run longer
-tasks (`--time` in the script header, or fewer, bigger tasks: `320` -> `160` with
-`-- -n 60`). The A100 slices (`3g.20gb`) are the least certain GPUs; to test one:
+Seconds per sample: `grep -h "sample " slurm_logs/r2p_datagen_*.out`. The first sample
+on a node compiles the GPU kernels once (~5 min on an A100 slice); after that, expect
+~6-8 s. The A100 slices (`3g.20gb`) are the least certain GPUs; to test one:
 
 ```bash
 GPU_TYPE=3g.20gb scripts/slurm/gen_data.sh $R/synth/test_mig 1 box -- -n 5
@@ -109,8 +109,17 @@ If a GPU type fails, leave it out with `GPU_TYPE=nvidia_a100` (or `nvidia_a40`) 
 
 ## 3. Full dataset: 32 generators x 300 objects
 
-One command: 320 GPU tasks x 30 samples (all 32 generators, 270 train + 30 test each),
-then an index job that writes the list files. ~9 GB, ~480k files.
+One command: 64 GPU tasks x 150 samples (2 per generator, each 135 train + 15 test; all
+32 generators get 270 train + 30 test), then an index job that writes the list files.
+~9 GB, ~480k files, ~5 h at best: the 2 h tasks run in the `gpu-short` QOS, at most
+4 GPUs at once per user (`qos` prints the limits).
+
+Each array task counts as one job against the QOS's per-user submit limit (100 in
+`gpu-short`; 1 h jobs land in `gpu-test`, limit 10, which refused 320 tasks:
+`QOSMaxSubmitJobPerUserLimit`). To see the limit:
+`sacctmgr show qos format=Name%20,MaxSubmitPU,MaxJobsPU`. If 64 + 1 is still too many,
+use 32 tasks x 300 (one per generator, ~40 min each):
+`scripts/slurm/gen_data.sh $DATA 32 -- -n 300`. Finished test jobs don't count.
 
 ```bash
 scripts/slurm/gen_data.sh $DATA
@@ -127,8 +136,8 @@ grep -l "Error\|Traceback" slurm_logs/r2p_datagen_*.out  # failed tasks
 
 ### Optional: render on your RTX 5080 at the same time
 
-Every run needs its own seed; Adroit's task seeds are its job ids (7 digits), so use
-small ones here. E.g. 4 processes, 30 cabinets each:
+Every run needs its own seed; Adroit's task seeds are its job ids (7 digits, and
++1000000000 for the test split), so use small ones here. E.g. 4 processes, 30 cabinets each:
 
 ```bash
 # on your machine, from the repo root
