@@ -10,17 +10,23 @@ DI-PCG's ``ImageParamsDataset``, for any number of generators.
 
 Generator ids and dims come from the dataset's generators.json, the order the model's
 ``generator_dims`` must use. Noise / augmentation is not applied yet.
+
+Splits: "train", and "val" / "test", the two halves of the rendered test split (by
+object, ``split_held_out``): val for choosing checkpoints and settings during
+development, test for the final scores (scripts/eval_inverse.py).
 """
 
 from __future__ import annotations
 
 import json
+import zlib
 from pathlib import Path
 
 import numpy as np
 
 from real2proc.synth.objects.datagen import LIST_FILES
 
+SPLITS = ("train", "val", "test")
 DINO_SIZE = 224
 DINO_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 DINO_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
@@ -29,6 +35,15 @@ DINO_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 def load_generators(root) -> list[dict]:
     """generators.json entries (name, id, dim, offset, encoding, train / test counts)."""
     return json.loads((Path(root) / "generators.json").read_text())["generators"]
+
+
+def split_held_out(sample_ids) -> dict[str, list[str]]:
+    """The rendered test split's objects of one generator -> {"val": [...], "test": [...]}:
+    ordered by a hash of the id, the first half (rounded down) is val, the rest test.
+    Fixed per object, so adding objects moves few others."""
+    ids = sorted(set(sample_ids), key=lambda s: (zlib.crc32(s.encode()), s))
+    half = len(ids) // 2
+    return {"val": sorted(ids[:half]), "test": sorted(ids[half:])}
 
 
 def to_dino_input(rgba: np.ndarray) -> np.ndarray:
@@ -48,19 +63,22 @@ def to_dino_input(rgba: np.ndarray) -> np.ndarray:
 class ObjectViewsDataset:
     """One item per view: {"image", "x", "x_mask", "generator", "sample"}.
 
-    ``generators``: names to use (default: every generator with data in ``split``).
-    Raises if a generator's data was encoded with another schema / layout than the
-    current one."""
+    ``split``: "train", "val" or "test" (module docstring). ``generators``: names to use
+    (default: every generator with rendered data for ``split``). Raises if a
+    generator's data was encoded with another schema / layout than the current one."""
 
     def __init__(self, root, split: str = "train", generators: list[str] | None = None):
         from real2proc.inverse.encoding import ParamEncoding
         from real2proc.procgen.schema import SCHEMAS
 
+        if split not in SPLITS:
+            raise ValueError(f"split must be one of {SPLITS}, got {split!r}")
+        rendered = "train" if split == "train" else "test"  # the list file to read
         self.root = Path(root)
         self.split = split
         self.index = {g["name"]: g for g in load_generators(root)}
         if generators is None:
-            generators = [n for n, g in self.index.items() if g.get(split, 0) > 0]
+            generators = [n for n, g in self.index.items() if g.get(rendered, 0) > 0]
         self.generators = list(generators)
         self.items: list[tuple[str, str]] = []  # (generator, list line)
         for name in self.generators:
@@ -70,7 +88,10 @@ class ObjectViewsDataset:
                 raise ValueError(
                     f"{name}: data encoded with {g['encoding']}, current encoding is {current}"
                 )
-            lines = (self.root / name / LIST_FILES[split]).read_text().split()
+            lines = (self.root / name / LIST_FILES[rendered]).read_text().split()
+            if split != "train":
+                keep = set(split_held_out(line.split("/")[0] for line in lines)[split])
+                lines = [line for line in lines if line.split("/")[0] in keep]
             self.items += [(name, line) for line in lines]
         self.generator_ids = np.array([self.index[n]["id"] for n, _ in self.items])
         self._meta: dict[str, dict] = {}

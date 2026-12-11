@@ -1,15 +1,17 @@
 # Training the inverse model (C1) on Adroit
 
 Every command, in order: set up Adroit once, render the synthetic dataset (32
-generators x 300 objects), train, and bring the model back to run stage C on the scenes.
+generators x 300 objects), train, evaluate, and bring the model back to run stage C on
+the scenes.
 
 | Step | Where | Time |
 |---|---|---|
 | 1. Set up | Adroit login node | ~1 h, once |
 | 2. Test render (2 tasks) | Adroit GPU | ~10 min + queue |
-| 3. Full dataset (9600 objects) | Adroit GPUs (+ your RTX 5080) | ~3-5 h with 5-7 GPUs |
+| 3. Full dataset (9600 objects) | Adroit GPUs (+ your RTX 5080) | ~5 h (4 GPUs at once) |
 | 4. Train (150k steps) | one Adroit A100 | ~2-3 h (8 h limit) |
-| 5. Use the model | your machine | ~15 min per scene |
+| 5. Evaluate | 1 Adroit GPU + 32 CPU tasks | ~30 min + queue |
+| 6. Use the model | your machine | ~15 min per scene |
 
 Paths used below (change them if you like):
 
@@ -185,10 +187,11 @@ tail -f slurm_logs/r2p_train_<jobid>.out   # loss every 100 steps, eval every 10
 ```
 
 Each line `{"step": ..., "loss": ..., "s": ...}` gives the speed (seconds since the
-start). The eval lines give, per generator, the test `mae` next to `baseline_mae`
+start). The eval lines give, per generator, the val `mae` next to `baseline_mae`
 (another object's params): the model is learning where `mae` is clearly below the
-baseline. If the test `mae` stops falling (or rises) long before 150k, the model is
-overfitting: a shorter run (`--steps`) is as good.
+baseline. If the val `mae` stops falling (or rises) long before 150k, the model is
+overfitting: a shorter run (`--steps`) is as good. Val is half of the rendered test
+objects (15 per generator); the other half (test) is kept for section 5.
 
 The checkpoint `$R/logs/c1_all/last.pt` is written **only at the end**: a job stopped by
 its time limit keeps nothing. If the speed is far below ~19 steps/s, cancel
@@ -199,7 +202,44 @@ sbatch --time=12:00:00 --gres=gpu:nvidia_a100:1 scripts/slurm/train_inverse.sh $
     $R/logs/c1_all --steps 150000 --eval-every 10000
 ```
 
-## 5. Use the model
+## 5. Evaluate
+
+DI-PCG's metrics on the 15 test objects per generator (2 views each): build the
+predicted and the true asset and compare shapes (Chamfer distance, EMD, F-Score at
+0.05 and 0.1), plus the param error. One command, three jobs: predict (1 GPU, ~10 min
+per checkpoint), metrics (32 CPU tasks, no GPU needed), summary:
+
+```bash
+scripts/slurm/eval_inverse.sh $R/eval/c1 $DATA --ckpt c1=$R/logs/c1_all/last.pt
+squeue -u $USER
+cat $R/eval/c1/summary.md        # when the summary job has ended
+```
+
+Several checkpoints (e.g. an ablation) go in one run, so they are scored on the same
+objects and views: `--ckpt dit=... --ckpt cnn_mlp=...`. For choosing between them use
+`--split val`, and score the final choice once on `test`.
+
+`summary.md` has the overall tables (in DI-PCG's Table 1 layout) and per-generator
+tables. Rows:
+
+- `<model> (medoid of 8)`: what the pipeline uses; `<model> (1 sample)`: one diffusion
+  sample, the fair comparison with a model that predicts one answer.
+- `random object`: another test object of the same generator, i.e. a model that
+  ignores the image. A model has learned something where it is clearly better.
+
+"shape" normalization scales each mesh to a unit cube on its own (shape only, likely
+what DI-PCG did); "size" scales both by the true object, so wrong dimensions count.
+A perfect prediction scores CD ~0.007, EMD ~0.03, F-Score 1.0 (surface sampling
+noise). Per-object results: `$R/eval/c1/metrics/<generator>.jsonl`.
+
+Locally (one process, GPU + Blender), e.g. a quick check on 3 objects per generator:
+
+```bash
+python scripts/eval_inverse.py all --data data/synth/objects -o outputs/eval/c1 \
+    --ckpt c1=logs/c1_v2/last.pt --max-objects 3
+```
+
+## 6. Use the model
 
 Copy the checkpoint back:
 

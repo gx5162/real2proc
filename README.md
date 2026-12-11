@@ -124,6 +124,19 @@ sbatch scripts/slurm/train_inverse.sh /scratch/network/$USER/real2proc/synth/obj
 The model is DI-PCG's DiT with marked real2proc edits (one model for all generators,
 masked loss); see `src/real2proc/inverse/dipcg/NOTICE.md`.
 
+Training reports its val score (half of the rendered test objects, by object); the
+other half is for the final evaluation, DI-PCG's shape metrics (Chamfer distance, EMD,
+F-Score) between the predicted and the true asset, plus the param error, for any number
+of checkpoints on the same objects and views:
+
+```bash
+python scripts/eval_inverse.py all --data data/synth/objects -o outputs/eval/c1 \
+    --ckpt c1=logs/c1_all/last.pt          # -> outputs/eval/c1/summary.md
+
+# Slurm: predict (GPU), metrics (one CPU task per generator), summary; see training.md
+scripts/slurm/eval_inverse.sh OUT DATA --ckpt c1=.../last.pt
+```
+
 ### Model checkpoints
 
 Downloaded weights go under `data/checkpoints/`. `/data/` and `*.pt` are git-ignored,

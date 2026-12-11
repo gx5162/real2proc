@@ -8,7 +8,7 @@
 #
 # Budget: ~19 steps/s at batch 32 on an RTX 5080 (logs/c1_all: 10k steps in 529 s), an
 # A100 about as fast or faster: 150k steps ~2-3 h. For the default dataset (32 x 300
-# objects, 230k views) that is ~20 passes; more steps mostly overfit (watch the test
+# objects, 230k views) that is ~20 passes; more steps mostly overfit (watch the val
 # mae in the log). The --time below (8 h) leaves a wide margin.
 #
 # train_inverse.py saves its checkpoint (OUT/last.pt) only at the end: a job stopped by

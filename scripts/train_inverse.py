@@ -8,7 +8,8 @@ Frozen DINOv2 ViT-B/14 patch tokens condition the DiT (computed on the fly, not
 cached). Batches hold one generator each. Every --eval-every steps (and at the end) the
 EMA model samples params for a few views per generator and reports the masked mean
 absolute error to the ground-truth encoding, next to a baseline (another object's
-encoding of the same generator); with test data, on the test split.
+encoding of the same generator); with held-out data, on the val split (half of the
+rendered test split; the other half stays for scripts/eval_inverse.py).
 """
 
 import argparse
@@ -91,12 +92,13 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
 
     train = ObjectViewsDataset(args.data, "train", args.generators)
-    has_test = all(train.index[n].get("test", 0) > 0 for n in train.generators)
-    evalset = ObjectViewsDataset(args.data, "test", train.generators) if has_test else train
+    # val = half of the rendered test objects (inverse.data.objects.split_held_out)
+    has_val = all(train.index[n].get("test", 0) >= 2 for n in train.generators)
+    evalset = ObjectViewsDataset(args.data, "val", train.generators) if has_val else train
     dims = [g["dim"] for g in load_generators(args.data)]
     print(
         f"train: {len(train)} views of {train.generators}; eval on "
-        f"{'test' if has_test else 'train (no test data)'}",
+        f"{'val' if has_val else 'train (no held-out data)'}",
         flush=True,
     )
 
