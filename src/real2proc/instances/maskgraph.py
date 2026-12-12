@@ -25,6 +25,11 @@ per-keyframe detection, one mask.)
    a duplicate from a second prompt merges, views with separate masks keep two objects
    apart. Parts (``parts``: a cabinet's door found as "door") join their container
    when any mask holds both.
+4b. **Never seen together.** Two groups of one generator that no view could test (no
+   mask pair between them has ``min_observers`` views seeing both: a sofa seen from
+   its front in some keyframes and its back in others) are one object when, in 3D,
+   one lies inside the other: at least ``unseen_contained`` of its points inside the
+   other's convex hull. Groups that views keep apart stay apart.
 5. **Objects.** Connected groups of nodes. The type is voted over the group's masks
    (score x area), seen in at least ``min_views`` keyframes, and at least
    ``min_extent`` x the scene's median depth across (no specks).
@@ -65,6 +70,9 @@ class GraphConfig:
     # pair_voxel x the median depth
     max_points: int = 300
     pair_voxel: float = 0.1
+    # two groups of one generator that no view could test are one object when at least
+    # this share of one's points lies inside the other's convex hull; None: never
+    unseen_contained: float | None = 0.5
     # part generator -> containers it is part of: such a pair is one object when any
     # mask holds both (SAM 3 masks a cabinet's door on its own as well)
     parts: dict = field(default_factory=lambda: {"door": [
@@ -195,6 +203,65 @@ def _pairs(nodes: list[Node], voxel: float) -> set[tuple[int, int]]:
     return pairs
 
 
+def _hull_share(points: np.ndarray, hull_points: np.ndarray) -> float:
+    """Share of ``points`` inside the convex hull of ``hull_points`` (0 if flat)."""
+    from scipy.spatial import Delaunay, QhullError
+
+    if len(hull_points) < 5:
+        return 0.0
+    try:
+        hull = Delaunay(hull_points)
+    except QhullError:
+        return 0.0
+    return float((hull.find_simplex(points) >= 0).mean())
+
+
+def _join_unseen(nodes, kind, pairs, tested, several, find, parent, cfg: GraphConfig) -> int:
+    """Step 4b: union groups of one generator that are near each other, that no view
+    could test, and of which one lies inside the other's convex hull. Returns the
+    number of joins."""
+    groups: dict[int, list[int]] = defaultdict(list)
+    for n in range(len(nodes)):
+        if n not in several:
+            groups[find(n)].append(n)
+
+    def generator(members):
+        votes: dict[str, float] = defaultdict(float)
+        for n in members:
+            votes[kind[n]] += nodes[n].score * nodes[n].area
+        return max(votes, key=votes.get)
+
+    gen = {g: generator(m) for g, m in groups.items()}
+    near: set[tuple[int, int]] = set()  # group pairs with nearby nodes
+    judged: set[tuple[int, int]] = set()  # ... and with a pair some views could test
+    for a, b in pairs:
+        if a in several or b in several:
+            continue
+        ga, gb = find(a), find(b)
+        if ga == gb:
+            continue
+        key = (min(ga, gb), max(ga, gb))
+        near.add(key)
+        if (a, b) in tested:
+            judged.add(key)
+    points = {}
+
+    def pts(g):
+        if g not in points:
+            points[g] = np.concatenate([nodes[n].points for n in groups[g]])
+        return points[g]
+
+    joins = 0
+    for ga, gb in sorted(near - judged):
+        if gen[ga] != gen[gb] or gen[ga] == IGNORE or find(ga) == find(gb):
+            continue
+        share = max(_hull_share(pts(ga), pts(gb)), _hull_share(pts(gb), pts(ga)))
+        if share >= cfg.unseen_contained:
+            parent[find(ga)] = find(gb)
+            joins += 1
+    return joins
+
+
 def cluster(
     kf_masks: dict[int, dict[int, np.ndarray]],
     dets_by_track: dict,
@@ -234,12 +301,14 @@ def cluster(
 
     pairs = _pairs(nodes, cfg.pair_voxel * median_depth)
     edges = 0
+    tested = set()  # node pairs some views could judge
     for a, b in pairs:
         if a in several or b in several:
             continue
         obs = set(tight[a]) & set(tight[b])
         if len(obs) < cfg.min_observers:
             continue
+        tested.add((a, b))
         if is_part_pair(a, b):
             support = sum(1 for k in obs if held[a][k] & held[b][k])
         else:
@@ -249,6 +318,10 @@ def cluster(
         if support >= need * len(obs):
             parent[find(a)] = find(b)
             edges += 1
+
+    unseen_joins = 0
+    if cfg.unseen_contained is not None:
+        unseen_joins = _join_unseen(nodes, kind, pairs, tested, several, find, parent, cfg)
 
     groups: dict[int, list[int]] = defaultdict(list)
     for n in range(len(nodes)):
@@ -321,6 +394,7 @@ def cluster(
             "object_per_keyframe": {str(k): v for k, v in sorted(per_kf.items())},
         })  # fmt: skip
     stats = {"nodes": len(nodes), "pairs": len(pairs), "edges": edges,
+             "unseen_joins": unseen_joins,
              "masks_of_several_objects": len(several),
              "seen_in_own_keyframe": float(np.mean([seen[n, nd.kf] for n, nd in enumerate(nodes)]))
              if nodes else 0.0}  # fmt: skip

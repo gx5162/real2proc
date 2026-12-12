@@ -1,0 +1,23 @@
+# Scene evaluation against ARKitScenes (scripts/eval_arkitscenes.py,
+# real2proc.eval.arkitscenes).
+#
+# classes: ARKitScenes label -> our generators that count as that object. A prediction
+# matches a ground-truth box only if its generator is listed under the box's label.
+# Labels not listed (tv_monitor, sink, toilet, bathtub, washer, fireplace, stool) have
+# no generator: those boxes are left out of recall, and generators listed nowhere
+# (lamp, door, window, trash, microwave, ...) are left out of precision.
+classes:
+  cabinet: [cabinet, tv_stand, drawer, sidetable_desk]
+  refrigerator: [refrigerator]
+  shelf: [bookcase, large_shelf, cell_shelf]
+  stove: [stovetop, oven]        # a range is often labelled stove; its oven is part of it
+  oven: [oven]
+  dishwasher: [dishwasher]
+  bed: [bed]
+  chair: [chair, office_chair, armchair]
+  sofa: [sofa, armchair]
+  table: [dining_table, coffee_table, side_table, desk, sidetable_desk]
+
+thresholds: [0.25, 0.5]          # 3D IoU for a match (ScanNet / ARKitScenes use 0.25, 0.5)
+time_offsets: [-1.5, 1.5, 0.05]  # s: search range for the video's start on ARKit's clock
+depth_tol: 0.1                   # "seen": not behind our depth by more than 10%

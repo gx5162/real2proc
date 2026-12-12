@@ -434,3 +434,42 @@ def test_complete_view_paints_hidden_and_cut_off_parts():
     assert not filled[mask.nonzero()[0] + oy, mask.nonzero()[1] + ox].any()  # photo kept
     assert not alpha[rows, ox + 5 : ox + 20].any()  # left of the object: nothing
     assert np.abs(canvas[oy + 145, ox + 120].astype(int) - (210, 110, 60)).max() < 20
+
+
+def test_graph_joins_groups_never_seen_together_when_one_lies_inside_the_other():
+    """Step 4b: two groups of one generator that no view could test join when one lies
+    inside the other's convex hull (a sofa seen from the front and from the back); one
+    beside it, one of another generator, or a pair views could judge, stay apart."""
+    from real2proc.instances.maskgraph import GraphConfig, Node, _join_unseen
+
+    rng = np.random.default_rng(0)
+
+    def node(lo, hi):
+        pts = rng.uniform(lo, hi, size=(200, 3))
+        return Node(track=0, kf=0, mask=np.zeros((1, 1), bool), points=pts, score=1.0, area=0.1)
+
+    nodes = [
+        node([0, 0, 0], [2, 1, 1]),  # 0 sofa, front views
+        node([0.5, 0.6, 0.2], [1.5, 0.9, 0.9]),  # 1 sofa, back views: inside 0
+        node([2.1, 0, 0], [3, 1, 1]),  # 2 sofa beside it
+        node([0.2, 0.2, 0.2], [0.8, 0.8, 0.8]),  # 3 chair inside 0's hull
+        node([1.2, 0.1, 0.1], [1.8, 0.5, 0.5]),  # 4 sofa inside 0, but judged by views
+    ]
+    kind = ["sofa", "sofa", "sofa", "chair", "sofa"]
+    pairs = {(0, 1), (0, 2), (0, 3), (0, 4)}
+    tested = {(0, 4)}
+    parent = list(range(len(nodes)))
+
+    def find(a):
+        while parent[a] != a:
+            a = parent[a]
+        return a
+
+    joins = _join_unseen(nodes, kind, pairs, tested, set(), find, parent, GraphConfig())
+    assert joins == 1
+    assert find(0) == find(1)
+    assert len({find(0), find(2), find(3), find(4)}) == 4
+    # off
+    parent[:] = range(len(nodes))
+    cfg = GraphConfig(unseen_contained=2.0)  # never reached
+    assert _join_unseen(nodes, kind, pairs, tested, set(), find, parent, cfg) == 0

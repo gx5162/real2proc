@@ -12,6 +12,7 @@ the scenes.
 | 4. Train (150k steps) | one Adroit A100 | ~2-3 h (8 h limit) |
 | 5. Evaluate | 1 Adroit GPU + 32 CPU tasks | ~30 min + queue |
 | 6. Use the model | your machine | ~15 min per scene |
+| 7. Whole pipeline on ARKitScenes | your machine or Adroit GPUs | ~30 min per video |
 
 Paths used below (change them if you like):
 
@@ -263,3 +264,72 @@ python scripts/run_pipeline.py -o outputs/scenes/IMG_5250 --from inverse --force
 ```
 
 Stage C on one scene takes ~5 min (with asset export), placement and assembly ~2 min.
+
+## 7. Whole pipeline on ARKitScenes (scene metrics)
+
+ARKitScenes (Apple, github.com/apple/ARKitScenes, non-commercial license; no application
+needed) has iPad videos with the camera path and 3D boxes of the furniture. The scene
+evaluation aligns our cameras to ARKit's and reports: our scale and gravity error, then
+per furniture class how many boxes we found (recall, precision at 3D IoU 0.25 and
+0.5) and how well they are placed (IoU, centre, size and yaw errors). Classes and the
+generators that count for them: `configs/eval_arkitscenes.yaml`.
+
+### Download a few videos
+
+Pick ids from `raw/raw_train_val_splits.csv` (validation scenes are never used for
+training). Only the assets the evaluation needs (~1-3 GB per video):
+
+```bash
+git clone --depth 1 https://github.com/apple/ARKitScenes.git ~/ARKitScenes
+cd ~/ARKitScenes
+python download_data.py raw --split Validation --video_id 42898849 47331651 47331971 \
+    --download_dir $R/arkitscenes --raw_dataset_assets mov annotation lowres_wide.traj
+cd -                                  # back to real2proc-code
+```
+
+(`$R/arkitscenes` locally: `data/arkitscenes`.) The 3 ids above: a living/dining room
+(15 cabinets, 8 chairs, 4 tables, 2 sofas, ...), a kitchen, a living room with a bed.
+
+### Locally (RTX 5080)
+
+```bash
+python scripts/prepare_arkitscenes.py data/arkitscenes/raw -o data/arkitscenes/scenes
+for id in 42898849 47331651 47331971; do
+    python scripts/run_pipeline.py data/arkitscenes/scenes/$id/video.mp4 -o outputs/scenes/arkit_$id
+done
+python scripts/eval_arkitscenes.py outputs/scenes/arkit_* -o outputs/eval/arkitscenes
+cat outputs/eval/arkitscenes/summary.md
+```
+
+`prepare_arkitscenes.py` turns the videos upright (they are stored sideways), 30 fps,
+1280 px, and writes the ground truth (`gt.json`, `traj.txt`). Stage C uses the
+checkpoint of `configs/inverse.yaml`.
+
+### On Adroit
+
+The pipeline needs more than training: SAM 3's transformers, VGGT, and their weights.
+Once:
+
+```bash
+# on Adroit, env active, in real2proc-code
+pip install -e ".[instances]" -e third_party/vggt
+# on your machine, from the repo root (~11 GB)
+rsync -a data/checkpoints/vggt data/checkpoints/sam3 \
+    gx5162@adroit.princeton.edu:/scratch/network/gx5162/real2proc-code/data/checkpoints/
+```
+
+Then one command: one GPU task per video (prepare, pipeline with your trained
+checkpoint for stage C, evaluate) and a summary job:
+
+```bash
+scripts/slurm/arkitscenes.sh $R/arkitscenes/raw $R/arkitscenes $R/logs/c1_all/last.pt
+squeue -u $USER
+cat $R/arkitscenes/eval/summary.md   # when the summary job has ended
+```
+
+A resubmission skips finished steps; to redo a scene, delete
+`$R/arkitscenes/scenes/arkit_<id>`. Copy the results back:
+
+```bash
+rsync -a gx5162@adroit.princeton.edu:/scratch/network/gx5162/real2proc/arkitscenes/eval/ outputs/eval/arkitscenes/
+```

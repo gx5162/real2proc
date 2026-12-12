@@ -137,6 +137,20 @@ python scripts/eval_inverse.py all --data data/synth/objects -o outputs/eval/c1 
 scripts/slurm/eval_inverse.sh OUT DATA --ckpt c1=.../last.pt
 ```
 
+### Scene evaluation on ARKitScenes
+
+The whole pipeline on ARKitScenes videos (Apple; 3D boxes of the furniture and the
+camera path as ground truth), scored for scale and gravity error, and per furniture
+class for detection (recall, precision at 3D IoU 0.25 / 0.5) and placement (IoU,
+centre, size, yaw errors). Download and every command: training.md, section 7.
+
+```bash
+python scripts/prepare_arkitscenes.py data/arkitscenes/raw -o data/arkitscenes/scenes
+python scripts/run_pipeline.py data/arkitscenes/scenes/47331651/video.mp4 -o outputs/scenes/arkit_47331651
+python scripts/eval_arkitscenes.py outputs/scenes/arkit_* -o outputs/eval/arkitscenes
+scripts/slurm/arkitscenes.sh RAW WORK CHECKPOINT      # Slurm: one GPU task per video
+```
+
 ### Model checkpoints
 
 Downloaded weights go under `data/checkpoints/`. `/data/` and `*.pt` are git-ignored,
