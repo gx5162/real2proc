@@ -200,3 +200,33 @@ def test_object_views_dataset(tmp_path):
     gfile.write_text(json.dumps(data))
     with pytest.raises(ValueError, match="encoded with"):
         ObjectViewsDataset(tmp_path, "train")
+
+
+def test_max_objects_keeps_the_first_objects(tmp_path):
+    from real2proc.inverse.data.objects import ObjectViewsDataset
+
+    _fake_dataset(tmp_path, n=4, views=2)
+    full = ObjectViewsDataset(tmp_path, "train")
+    ds = ObjectViewsDataset(tmp_path, "train", max_objects=3)
+    assert len(full) == 2 * 4 * 2 and len(ds) == 2 * 3 * 2
+    assert {line.split("/")[0] for _, line in ds.items} == {"1_000", "1_001", "1_002"}
+    x, mask = ds.object_labels("box")
+    assert x.shape == mask.shape == (3, ds.index["box"]["dim"])
+    np.testing.assert_allclose(x[0], ds[0]["x"])  # one row per object, in id order
+
+
+def test_held_out_is_val_and_test_together(tmp_path):
+    from real2proc.inverse.data.objects import ObjectViewsDataset
+    from real2proc.synth.objects.datagen import build_index
+
+    _fake_dataset(tmp_path, names=("box",), n=6, views=2)
+    manifests = tmp_path / "box" / "manifests"
+    lines = (manifests / "train_1.txt").read_text().split()
+    (manifests / "train_1.txt").write_text("\n".join(lines[:4]) + "\n")  # 2 objects
+    (manifests / "test_2.txt").write_text("\n".join(lines[4:]) + "\n")  # 4 objects
+    build_index(tmp_path)
+    parts = {s: ObjectViewsDataset(tmp_path, s) for s in ("train", "val", "test", "held_out")}
+    lines_of = {s: [line for _, line in ds.items] for s, ds in parts.items()}
+    assert [len(lines_of[s]) for s in ("train", "val", "test", "held_out")] == [4, 4, 4, 8]
+    assert lines_of["held_out"] == lines[4:]  # the list file's order
+    assert sorted(lines_of["val"] + lines_of["test"]) == sorted(lines_of["held_out"])
