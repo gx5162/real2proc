@@ -137,6 +137,48 @@ python scripts/eval_inverse.py all --data data/synth/objects -o outputs/eval/c1 
 scripts/slurm/eval_inverse.sh OUT DATA --ckpt c1=.../last.pt
 ```
 
+### Architecture ablation
+
+`scripts/train_ablation.py` trains three models that predict the params from one
+image, each under the same protocol, to see what the diffusion model is worth
+(`src/real2proc/inverse/ablation.py`):
+
+| Model | Encoder | Head |
+|---|---|---|
+| ViT + MLP | DINOv2 ViT-B/14, pretrained, fine-tuned | MLP, one output layer per generator |
+| CNN + MLP | ResNet-50, pretrained, fine-tuned | the same MLP |
+| DI-PCG | DINOv2 ViT-B/14, frozen | DiT (diffusion), as in `scripts/train_inverse.py` |
+
+```bash
+D=data/synth/objects
+python scripts/train_ablation.py $D --encoder vit --out logs/abl_vit_mlp
+python scripts/train_ablation.py $D --encoder cnn --lr 3e-4 --encoder-lr 1e-4 --out logs/abl_cnn_mlp
+python scripts/train_ablation.py $D --head diffusion --weight-decay 0 --warmup 500 \
+    --schedule constant --grad-clip 0 --out logs/abl_dipcg
+
+# Slurm: one GPU job of up to 4 h; submit the same line again to continue a longer run
+sbatch scripts/slurm/train_ablation.sh /scratch/network/$USER/real2proc/synth/objects \
+    /scratch/network/$USER/real2proc/logs/abl_vit_mlp --encoder vit
+```
+
+Fixed for every model: the first 300 training objects of each generator with all
+their views (`--objects`), 224 x 224 images on a white background with the DINOv2
+(= ImageNet) normalization, 150,000 steps at batch size 32 (`--steps`,
+`--batch-size`), AdamW, and the seed (`--seed`). For one seed every model is given
+the same batches in the same order, also when a run is cut into several jobs
+(`--hours`, `--resume`), and is scored on the same views of the held-out objects (the
+whole rendered test split: the protocol fixes every setting, so nothing is chosen on
+it). The models differ in architecture and in the optimizer's learning rates, weight
+decay and schedule. The DI-PCG model predicts the clean params (`--epsilon` for
+DI-PCG's own noise prediction) and is scored on the mean of four samples.
+
+The score is a per-parameter *skill* (`src/real2proc/inverse/evaluate.py`): 1 for a
+parameter the model gets right and 0 for one it predicts no better than the training
+objects' median or most common value. `<out>/eval.json` has it for every parameter,
+and the printed table has, per generator, the mean skill and how many parameters are
+above 0.3 and below 0.05. `--eval-only` scores a finished run again. The CNN model
+needs the ResNet-50 weights (see Model checkpoints).
+
 ### Scene evaluation on ARKitScenes
 
 The whole pipeline on ARKitScenes videos (Apple; 3D boxes of the furniture and the
@@ -161,6 +203,7 @@ so checkpoints are never committed.
 | VGGT-1B | geometry (A) | manual download | `data/checkpoints/vggt/model.pt` |
 | SAM 3 | instances (B) | manual download, gated | `data/checkpoints/sam3/` |
 | DINOv2 ViT-B/14 | inverse model (C1) | manual download | `data/checkpoints/dinov2/dinov2_vitb14_pretrain.pth` |
+| ResNet-50 | ablation only (CNN + MLP) | manual download | `data/checkpoints/resnet50/resnet50-11ad3fa6.pth` |
 
 **VGGT-1B** (5 GB, no access request needed; CC-BY-NC-4.0, non-commercial):
 
@@ -177,6 +220,14 @@ mkdir -p data/checkpoints/dinov2
 wget -P data/checkpoints/dinov2 https://dl.fbaipublicfiles.com/dinov2/dinov2_vitb14/dinov2_vitb14_pretrain.pth
 ```
 
+**ResNet-50** (100 MB, torchvision's ImageNet weights, BSD 3-Clause), only for the
+CNN model of the architecture ablation:
+
+```bash
+mkdir -p data/checkpoints/resnet50
+wget -P data/checkpoints/resnet50 https://download.pytorch.org/models/resnet50-11ad3fa6.pth
+```
+
 **SAM 3** (3.4 GB) is gated: request access once on
 [facebook/sam3](https://huggingface.co/facebook/sam3), then log in with a read token
 from https://huggingface.co/settings/tokens and download it:
@@ -186,7 +237,7 @@ hf auth login
 hf download facebook/sam3 --local-dir data/checkpoints/sam3
 ```
 
-**Clusters.** All three models load from `data/checkpoints/`, so compute nodes need no
+**Clusters.** All of these load from `data/checkpoints/`, so compute nodes need no
 internet access and no Hugging Face login. Copy the folder there, or pass another
 location (`--checkpoint`, `--dino-checkpoint`, `model:` in `configs/instances.yaml`).
 
