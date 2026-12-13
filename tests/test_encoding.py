@@ -141,3 +141,12 @@ def test_random_vectors_build(name):
     for _ in range(2):
         obj = build_asset(name, enc.decode(rng.normal(0, 1, enc.dim)), seed=0)
         _delete(obj)
+
+
+def test_unpredicted_slots():
+    """Joint dynamics cannot be seen in an image: enc.predicted is 0 on their slots."""
+    enc = ParamEncoding(SCHEMAS["box"])
+    joint = [s for s in enc.slots if s.name.startswith("joint/")]
+    assert joint and len(joint) < len(enc.slots)
+    for s in enc.slots:
+        assert (enc.predicted[s.start : s.stop] == (0.0 if s in joint else 1.0)).all()

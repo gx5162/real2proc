@@ -24,6 +24,10 @@ reach, and for padding of variable-length vectors. Use it to mask the training l
 only replays the draws it reaches and ignores the rest, so the model never has to
 decide which conditional params are present. Decoded values are clipped to the schema
 bounds, so any vector decodes to params that pass ``schema.validate``.
+
+Not every param can be seen in an image. Joint dynamics (``joint/...`` stiffness and
+damping) never can: ``enc.predicted`` is 0 on their slots, for a loss or a score that
+skips them (inverse.ablation, inverse.evaluate).
 """
 
 from __future__ import annotations
@@ -43,6 +47,11 @@ from real2proc.procgen.schema import (
 
 # integer params with at most this many values are one-hot encoded
 ONEHOT_MAX = 12
+
+
+def is_predicted(name: str) -> bool:
+    """Whether an image can show param ``name``: not joint dynamics."""
+    return not name.startswith("joint/")
 
 
 @dataclass(frozen=True)
@@ -73,6 +82,11 @@ class ParamEncoding:
             self._params[p.name] = p
             i += n
         self.dim = i
+        # 1 on the slots an image can show, 0 on the others (is_predicted)
+        self.predicted = np.ones(self.dim, dtype=np.float32)
+        for s in self.slots:
+            if not is_predicted(s.name):
+                self.predicted[s.start : s.stop] = 0.0
 
     def __repr__(self) -> str:
         return f"ParamEncoding({self.schema.name!r}, {len(self.slots)} params, dim={self.dim})"
