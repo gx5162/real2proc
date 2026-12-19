@@ -23,8 +23,12 @@ icp:
   # (a fitted stretch per axis: distorts handles and legs, and a fitted size only grows,
   # since asset surface without points costs nothing)
   fit_scale: uniform
-  # uniform: allowed range of that scale
-  height_scale_bounds: [0.5, 2.0]
+  # uniform: allowed range of that scale; null: none (the measured height decides, so a
+  # mislabelled object keeps its real size instead of being stretched to the range)
+  height_scale_bounds: null
+  # uniform: the asset's longer footprint side is at most this times the box's (the
+  # shorter is no limit: a scan of an object's front leaves its depth a guess); null: none
+  footprint_slack: 1.5
   # fraction of the worst point matches ignored at each step
   trim: 0.15
   # weight of the point-to-point term next to point-to-plane (keeps the mesh from
@@ -55,6 +59,9 @@ room:
   # past it, to those points plus grow_margin (room.json is updated)
   grow_percentile: 98.0
   grow_margin: 0.05
+  # a notch (an empty corner cut from the room) shrinks to clear the objects' points, or
+  # goes, when at least this many of them are in it
+  notch_min_points: 20
   # square a yaw this close (degrees) to the room's axes to them (0: off)
   snap_yaw_deg: 10.0
   # slide wall furniture (back_generators) this close to an observed wall against it
@@ -72,7 +79,7 @@ room:
 support:
   enabled: true
   small_generators: [box, lamp, trash, microwave, toaster, pepper_grinder, soap_dispenser,
-                     plier, faucet]
+                     plier, faucet, stovetop]
   support_generators: [desk, sidetable_desk, dining_table, coffee_table, side_table,
                        tv_stand, cabinet, drawer, bookcase, large_shelf, cell_shelf,
                        refrigerator, dishwasher, oven, box]

@@ -17,9 +17,26 @@ ransac_iterations: 300
 max_floor_tilt: 35
 min_wall_angle: 60
 
-# scale: each of these, measured in the scene, gives one guess of metres per unit
-camera_height: [1.40, 0.15]  # handheld phone above the floor (--camera-height overrides)
-ceiling_height: [2.50, 0.20]  # floor to ceiling
+# scale: guesses of metres per unit, best kind first: sizes you measured (--known,
+# --camera-height), then metric depth, then the standard sizes of objects below
+
+# metric depth (geometry/metric_depth.py): MoGe-2 on each keyframe, given VGGT's focal
+# length; median over pixels of its depth / VGGT's, then median over keyframes. Weights
+# are CC BY-NC-SA 4.0 (non-commercial).
+metric_depth:
+  enabled: true
+  model: microsoft/moge-2-vitl-normal
+  device: cuda
+  # pixels used: VGGT's most confident conf_keep of pixels, at a metric depth from
+  # min_depth to max_depth metres; a keyframe with fewer than min_pixels gives no guess
+  conf_keep: 0.5
+  min_depth: 0.3
+  max_depth: 8.0
+  min_pixels: 2000
+
+# std (metres) of a camera height you give with --camera-height
+camera_height_std: 0.05
+
 # heights along gravity of stage B objects with a standard size (generator names).
 # on_floor: the object must reach down to the floor plane, when one is found; that
 # rejects doors whose bottom is cut off or hidden.

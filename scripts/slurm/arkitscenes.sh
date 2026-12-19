@@ -19,6 +19,9 @@
 # in the env, and the VGGT and SAM 3 checkpoints in data/checkpoints (training.md).
 #
 # Environment (same as gen_data.sh): CONDA_MODULE, CONDA_ENV, GPU_TYPE, ACCOUNT.
+# NUM_KEYFRAMES (optional): stage A keyframes (configs/geometry.yaml otherwise). VGGT's
+# memory grows with it: about 21 GB at 100 and 41 GB at 200, so past ~100 ask for an
+# 80 GB GPU, and for more time (SAM 3 and MoGe run per keyframe).
 #SBATCH --job-name=r2p_arkit
 #SBATCH --gres=gpu:1
 #SBATCH --time=02:00:00
@@ -69,7 +72,8 @@ echo "host $(hostname)  task ${SLURM_ARRAY_TASK_ID}  video ${VID}  gpus ${CUDA_V
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader || true
 
 python scripts/prepare_arkitscenes.py "${RAW}" -o "${WORK}/prepared" --video-id "${VID}"
-python scripts/run_pipeline.py "${WORK}/prepared/${VID}/video.mp4" -o "${SCENE}" --to room
+KF_ARGS=(); [ -n "${NUM_KEYFRAMES:-}" ] && KF_ARGS=(--num-keyframes "${NUM_KEYFRAMES}")
+python scripts/run_pipeline.py "${WORK}/prepared/${VID}/video.mp4" -o "${SCENE}" --to room "${KF_ARGS[@]}"
 [ -f "${SCENE}/params.json" ] || python scripts/run_inverse.py "${SCENE}" --export --checkpoint "${CKPT}"
 python scripts/run_pipeline.py -o "${SCENE}" --from placement
 python scripts/eval_arkitscenes.py "${SCENE}" --gt "${WORK}/prepared" -o "${WORK}/eval" --no-summary

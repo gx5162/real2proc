@@ -198,17 +198,18 @@ The pipeline expects a phone video of one room, filmed like this:
   keeps only the middle square of a portrait frame, which cuts off most of the floor
   and ceiling; stage A warns on portrait video.
 - **Floor in view.** Tilt the camera a little down so the floor shows in most frames:
-  gravity, the camera-height scale cue and the room's floor all come from it. Catch
+  gravity and the room's floor come from it. Catch
   the ceiling now and then too; without it the room height is a guess (2.6 m).
 - **Every wall.** Walk along the walls or turn a full circle. A wall never seen is
   closed just past the furthest thing seen, so the room comes out too small.
-- **Chest height, steady.** Hold the phone at about 1.4 m (the camera-height prior),
-  move slowly with no quick turns (motion blur), and keep 1x: no zooming, which
+- **Steady.** Hold the phone at chest height (measure it and pass `--camera-height`
+  for an exact scale), move slowly with no quick turns (motion blur), and keep 1x: no zooming, which
   switches lenses.
 - **20-60 s.** Stage A uses 48 keyframes evenly spaced in time; neighbouring keyframes
   must overlap, so long videos reconstruct worse, and stage B takes longer.
 - **Whole objects.** Show each object fully at least once and from a few angles.
-  Doors and fridges are scale cues only if their bottom edge, at the floor, is in view.
+  Doors and fridges are scale cues (used only without metric depth) only if their
+  bottom edge, at the floor, is in view.
 - **Lights on, nobody moving** in the room.
 
 ### Geometry (A): cameras and depth from video
@@ -263,18 +264,37 @@ if free RAM falls below 4 GB.
 
 ### Scale and gravity
 
-After stage B (doors and fridges of standard height are the main scale cues):
+After stage B:
 
 ```bash
 python scripts/run_scale.py outputs/scenes/kitchen --ply
 python scripts/run_scale.py outputs/scenes/kitchen --known door=2.10 --force  # measured
+python scripts/run_scale.py outputs/scenes/kitchen --camera-height 1.45 --force
 ```
 
 Gravity comes from the floor plane (else the walls, else the camera orientation). The
-scale, in metres per VGGT unit, is the weighted median of guesses from the camera
-height above the floor, the floor-to-ceiling height and object heights
-(`configs/scale.yaml`). `--known <generator or object id>=<metres>` gives a height you
-measured, which outweighs every prior. `--scale` sets the scale outright. This fills
+scale, in metres per VGGT unit, comes from the best kind of guess there is:
+
+1. **Measured:** a height you measured, `--known <generator or object id>=<metres>`, or
+   the height you held the phone at, `--camera-height <metres>`.
+2. **Metric depth:** [MoGe-2](https://github.com/microsoft/MoGe) predicts depth in
+   metres on each keyframe, given VGGT's focal length. The median over pixels of its
+   depth over VGGT's is one guess per keyframe; the median over keyframes is the
+   scene's (`metric_depth` in `configs/scale.yaml`; about 1 min on the GPU). On three
+   ARKitScenes scans it was within 1-6% of the true scale.
+3. **Priors:** the heights of doors and fridges of standard size from stage B.
+
+Within a kind, guesses are combined by a weighted median. `--scale` sets the scale
+outright. MoGe-2 is installed without its dependencies, which would upgrade numpy past
+what bpy 4.2 supports:
+
+```bash
+pip install --no-deps git+https://github.com/microsoft/MoGe.git \
+    git+https://github.com/EasternJournalist/utils3d-moge.git@62f09d58509485564e24d5d9f6aac9ee9ebc0c37
+```
+
+Its weights (`microsoft/moge-2-vitl-normal`, downloaded on first use) are CC BY-NC-SA
+4.0: non-commercial use only. This fills
 `scale` and `gravity` in `geometry.npz`; cameras, depth and stage B's outputs stay in
 model units. Every guess and the planes found go to `scale.json`. The script warns
 when walls lean under the estimated gravity (a warped reconstruction) or when the
@@ -291,13 +311,15 @@ python scripts/run_room.py outputs/scenes/kitchen --ply
 The room is a box, in metres with +z up and the floor at z = 0. Its walls are planes
 fitted to the scan with every object removed, snapped to a rectangle; on each side the
 outermost wall wins (inner planes are furniture). A side the video never saw is closed
-just past everything seen and the cameras. The ceiling is the scan's, else 2.6 m. The
+just past everything seen and the cameras. A corner of the box the scan found empty
+(nothing seen, no camera passing within reach: an L-shaped room, a hallway off one
+side) is cut out when it is at least 1 m each way, so the room is one polygon with
+square corners; the cut's walls are guesses like an unseen side. The ceiling is the scan's, else 2.6 m. The
 room type (Infinigen's: `kitchen` if a fridge, oven etc. was found, else
 `living-room`) picks the materials. Every object found as a door or window goes in its
 closest wall, seen or not, where it is along that wall; no wall moves. The opening is
-measured by casting its masks onto the wall (onto a plane through the object instead
-when it stands more than 15 cm in front of the wall: an unseen wall is only a guess),
-and a door starts at the floor. Cabinet doors are merged into their cabinets in stage
+as wide and tall as the object's points (2nd to 98th percentile along the wall and in
+height), and a door starts at the floor. Cabinet doors are merged into their cabinets in stage
 B. The wall, floor and ceiling materials are the Infinigen (class, seed) that
 look most like crops of those surfaces in the keyframes: the class by DINOv2 features
 (smooth plaster, tiles, wood), then its seed by colour. They are matched against a

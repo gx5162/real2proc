@@ -35,6 +35,19 @@ default_height: 2.6
 ceiling_clearance: 0.3
 height_percentile: 99.0
 
+# notches: the empty corners of the box are cut out (an L-shaped room, a hallway off one
+# side). Everything seen (points, objects) is marked on a grid of notch_cell metres (a
+# cell with at least notch_min_points points), grown by notch_margin, and the camera
+# path by camera_clearance; a notch is the largest empty rectangle from a corner, at
+# least min_notch on both sides, kept while the room stays one piece nowhere narrower
+# than min_width
+notches: true
+notch_cell: 0.1
+notch_min_points: 2
+notch_margin: 0.3
+min_notch: 1.0
+min_width: 1.0
+
 # Infinigen room type (picks wall / floor materials): the first type with any of its
 # generators among the stage B objects; else default_type. Types: living-room, kitchen,
 # bedroom, bathroom, dining-room.
@@ -47,14 +60,8 @@ seed: 0
 # doors and windows in the walls (real2proc.room.openings): each goes in its closest
 # wall, seen or not
 openings:
-  # the opening is measured on the wall's face unless the object's points (median)
-  # stand more than this in front of it: then on the plane through them parallel to it
-  on_wall_tol: 0.15
   min_points: 50
-  # the opening is measured by casting every pixel_stride-th mask pixel onto that
-  # plane, between these percentiles of the hits
-  pixel_stride: 2
-  min_hits: 50
+  # the opening spans these percentiles of the object's points along the wall and in z
   low_percentile: 2.0
   high_percentile: 98.0
   # an opening is at least this wide and tall

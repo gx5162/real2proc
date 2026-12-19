@@ -148,11 +148,25 @@ def test_fit_asset_recovers_pose():
     pts = _seen(mesh, A, np.array([1.0, 0.6, 0.5]))
     s = icp.fit_asset(mesh, pts, fit_box(pts)).scale
     assert s[0] == s[1] == s[2]
-    # the scale is the measured height over the asset's, within height_scale_bounds
+    # the scale is the measured height over the asset's: no limit by default, clipped to
+    # height_scale_bounds when given
     assert s[0] == pytest.approx(1.1, abs=0.02)
     A = _true_matrix(mesh, np.radians(30), [3.0, 3.0, 3.0], [1.0, -0.5, 0.0])
     big = _seen(mesh, A, np.array([1.0, 0.6, 0.5]))
-    np.testing.assert_allclose(icp.fit_asset(mesh, big, fit_box(big)).scale, [2.0] * 3)
+    np.testing.assert_allclose(icp.fit_asset(mesh, big, fit_box(big)).scale, [3.0] * 3, atol=0.05)
+    bounded = icp.Config(height_scale_bounds=(0.5, 2.0))
+    np.testing.assert_allclose(icp.fit_asset(mesh, big, fit_box(big), bounded).scale, [2.0] * 3)
+    # a flat asset (a third of the box's height) on a tall object of its footprint: the
+    # height would triple it, the footprint keeps it within footprint_slack of the box
+    flat = mesh.copy()
+    flat.apply_scale([1.0, 1.0, 0.3])
+    fit = icp.fit_asset(flat, pts, fit_box(pts))
+    longer = (flat.bounds[1] - flat.bounds[0])[:2].max() * fit.scale[0]
+    assert fit.scale_limit == "footprint" and fit.scale[0] < 2.0
+    assert longer == pytest.approx(1.5 * fit_box(pts).size[:2].max(), rel=1e-6)
+    assert icp.fit_asset(mesh, pts, fit_box(pts)).scale_limit == "height"
+    no_cap = icp.fit_asset(flat, pts, fit_box(pts), icp.Config(footprint_slack=None))
+    assert no_cap.scale_limit == "height" and no_cap.scale[0] > 2.0
     # no scale: placed only
     fit = icp.fit_asset(mesh, pts, fit_box(pts), icp.Config(fit_scale="none"))
     np.testing.assert_array_equal(fit.scale, [1.0, 1.0, 1.0])
@@ -556,3 +570,33 @@ def test_run_placement_furniture_on_floor_items_on_top(tmp_path):
     b2 = placed(p.get(2), box)
     assert p.get(2).info["support_id"] == 1  # stacked
     assert b2[:, 2].min() == pytest.approx(b[:, 2].max(), abs=1e-6)
+
+
+def test_walls_keep_assets_out_of_a_notch_and_points_shrink_it():
+    from real2proc.io.room import Notch
+    from real2proc.placement import walls
+
+    room = _walls_room()  # x -2..2, y -1.5..1.5
+    room.notches = [Notch("+x+y", 1.0, 0.5)]  # empty: x 1..2, y 0.5..1.5
+    cfg = walls.Config(snap_yaw_deg=0, back_to_wall=0)
+    # 0.6 x 0.4, centred at (0.9, 0.8): 0.2 into the notch along x, 0.5 along y
+    it = _item(room, 0, [0.9, 0.8])
+    r = walls.fit_inside(room, [it], set(), cfg)[0]
+    lo, hi = _room_xy(room, it, r["matrix"])
+    assert hi[0] == pytest.approx(1.0 - cfg.clearance, abs=1e-6)  # out the shorter way
+    assert lo[1] == pytest.approx(0.6, abs=1e-6)
+    assert r["info"]["out_of_notch"] == pytest.approx(0.2 + cfg.clearance, abs=1e-4)
+    # an object's own points in the notch: it shrinks to clear them, keeping it larger
+    rng = np.random.default_rng(0)
+    xy = np.c_[rng.uniform(1.0, 1.4, 500), rng.uniform(0.5, 1.5, 500)]
+    pts = np.c_[xy @ room.pose()[:2, :2].T, rng.uniform(0, 0.8, 500)]
+    it = _item(room, 1, [0.0, -1.0], points=pts)
+    walls.fit_inside(room, [it], set(), cfg)
+    (n,) = room.notches
+    assert n.x == pytest.approx(1.4 + cfg.grow_margin, abs=0.02) and n.y == 0.5
+    assert room.info["notches_by_placement"] == {"+x+y": "shrunk along x"}
+    # points right up to the corner: the notch goes
+    xy = np.c_[rng.uniform(1.0, 2.0, 500), rng.uniform(0.5, 1.5, 500)]
+    pts = np.c_[xy @ room.pose()[:2, :2].T, rng.uniform(0, 0.8, 500)]
+    walls.fit_inside(room, [_item(room, 2, [0.0, -1.0], points=pts)], set(), cfg)
+    assert room.notches == [] and room.info["notches_by_placement"] == {"+x+y": "dropped"}

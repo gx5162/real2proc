@@ -9,7 +9,10 @@ Openings (doors and windows, ``room.openings``) are holes in the walls everywher
 cut through Infinigen's walls, left out of the quads and the slabs.
 
 Everything is in the scene frame (metres, +z up, floor at z = 0); the room's inside is
-``room.lo``..``room.hi`` in its own frame (``room.pose()``) and 0..``room.height`` in z.
+its outline (``room.outline()``: the box ``room.lo``..``room.hi`` minus its notches) in
+its own frame (``room.pose()``) and 0..``room.height`` in z. Every wall of the outline
+(``room.edges()``) is a wall here: ``wall_<side>`` for the box's, ``wall_notch<i>_<side>``
+for a notch's.
 """
 
 from __future__ import annotations
@@ -35,10 +38,42 @@ def _quad(corners: np.ndarray):
                            process=False)  # fmt: skip
 
 
-def wall_pieces(room: Room, side: str, lo: float, hi: float) -> list[tuple]:
-    """The wall on ``side`` between ``lo`` and ``hi`` along it, minus its openings:
-    rectangles (a0, a1, z0, z1), along the wall and in z (0..height)."""
-    holes = [(o.start, o.end, o.bottom, o.top) for o in room.openings if o.side == side]
+def rectangles(poly) -> list[tuple[float, float, float, float]]:
+    """A polygon with square corners (shapely, axis-aligned) as rectangles (x0, y0, x1,
+    y1): the cells of the grid through its corners that lie inside it."""
+    import shapely
+
+    xy = np.asarray(poly.exterior.coords)
+    xs, ys = np.unique(np.round(xy[:, 0], 9)), np.unique(np.round(xy[:, 1], 9))
+    out = []
+    for (x0, x1), (y0, y1) in itertools.product(itertools.pairwise(xs), itertools.pairwise(ys)):
+        if poly.contains(shapely.Point((x0 + x1) / 2, (y0 + y1) / 2)):
+            out.append((float(x0), float(y0), float(x1), float(y1)))
+    return out
+
+
+def wall_names(room: Room) -> list[tuple[str, object]]:
+    """(name, edge) for every wall of the outline: ``wall_<side>`` for a box wall,
+    ``wall_notch<i>_<side>`` for a notch's."""
+    out, i = [], 0
+    for e in room.edges():
+        if e.box:
+            out.append((f"wall_{e.side}", e))
+        else:
+            out.append((f"wall_notch{i}_{e.side}", e))
+            i += 1
+    return out
+
+
+def wall_pieces(
+    room: Room, side: str, lo: float, hi: float, position: float | None = None
+) -> list[tuple]:
+    """The wall on ``side`` (its face at ``position``; default the box wall's) between
+    ``lo`` and ``hi`` along it, minus its openings: rectangles (a0, a1, z0, z1), along
+    the wall and in z (0..height)."""
+    pos = room.wall(side).position if position is None else position
+    holes = [(o.start, o.end, o.bottom, o.top) for o in room.openings
+             if o.side == side and abs(room.opening_position(o) - pos) < 1e-6]  # fmt: skip
     a_cuts = sorted(
         {float(lo), float(hi), *(float(np.clip(v, lo, hi)) for h in holes for v in h[:2])}
     )
@@ -60,34 +95,39 @@ def wall_pieces(room: Room, side: str, lo: float, hi: float) -> list[tuple]:
     return [p for p in pieces if p[1] - p[0] > 1e-6 and p[3] - p[2] > 1e-6]
 
 
-def _wall_quad(room: Room, side: str, a0: float, a1: float, z0: float, z1: float):
-    """Corners, room frame, of a wall piece, wound to face into the room."""
-    (x0, y0), (x1, y1) = room.lo, room.hi
+def _wall_quad(side: str, p: float, a0: float, a1: float, z0: float, z1: float):
+    """Corners, room frame, of a piece of the wall on ``side`` with its face at ``p``,
+    wound to face into the room."""
     return {
-        "-x": [[x0, a0, z0], [x0, a1, z0], [x0, a1, z1], [x0, a0, z1]],
-        "+x": [[x1, a0, z0], [x1, a0, z1], [x1, a1, z1], [x1, a1, z0]],
-        "-y": [[a0, y0, z0], [a0, y0, z1], [a1, y0, z1], [a1, y0, z0]],
-        "+y": [[a0, y1, z0], [a1, y1, z0], [a1, y1, z1], [a0, y1, z1]],
+        "-x": [[p, a0, z0], [p, a1, z0], [p, a1, z1], [p, a0, z1]],
+        "+x": [[p, a0, z0], [p, a0, z1], [p, a1, z1], [p, a1, z0]],
+        "-y": [[a0, p, z0], [a0, p, z1], [a1, p, z1], [a1, p, z0]],
+        "+y": [[a0, p, z0], [a1, p, z0], [a1, p, z1], [a0, p, z1]],
     }[side]
 
 
 def surfaces(room: Room) -> dict:
-    """name -> trimesh quad facing into the room, in the scene frame: ``floor``,
-    ``ceiling`` and the walls, ``wall_-x`` .. ``wall_+y`` (``wall_+x.1`` .. for the
-    further pieces of a wall with openings). Viewers cull back faces, so from outside
-    the room is see-through."""
-    (x0, y0), (x1, y1), h = room.lo, room.hi, room.height
+    """name -> trimesh quads facing into the room, in the scene frame: ``floor``,
+    ``ceiling`` and the walls (``wall_names``; ``wall_+x.1`` .. for the further pieces
+    of a wall with openings). Viewers cull back faces, so from outside the room is
+    see-through."""
+    import shapely
+    import trimesh
+
+    h = room.height
+    cells = rectangles(shapely.Polygon(room.outline()))
     quads = {
-        "floor": [[x0, y0, 0], [x1, y0, 0], [x1, y1, 0], [x0, y1, 0]],
-        "ceiling": [[x0, y0, h], [x0, y1, h], [x1, y1, h], [x1, y0, h]],
-    }
-    for side in ("-x", "+x", "-y", "+y"):
-        k = room.along(side)
-        for i, piece in enumerate(wall_pieces(room, side, room.lo[k], room.hi[k])):
-            quads[f"wall_{side}" + (f".{i}" if i else "")] = _wall_quad(room, side, *piece)
+        "floor": [[[x0, y0, 0], [x1, y0, 0], [x1, y1, 0], [x0, y1, 0]]
+                  for x0, y0, x1, y1 in cells],
+        "ceiling": [[[x0, y0, h], [x0, y1, h], [x1, y1, h], [x1, y0, h]]
+                    for x0, y0, x1, y1 in cells],
+    }  # fmt: skip
+    for name, e in wall_names(room):
+        for i, piece in enumerate(wall_pieces(room, e.side, e.start, e.end, e.position)):
+            quads[name + (f".{i}" if i else "")] = [_wall_quad(e.side, e.position, *piece)]
     out = {}
     for name, corners in quads.items():
-        m = _quad(corners)
+        m = trimesh.util.concatenate([_quad(c) for c in corners])
         m.apply_transform(room.pose())
         m.visual.face_colors = GRAY[name.split("_")[0]]
         out[name] = m
@@ -96,24 +136,30 @@ def surfaces(room: Room) -> dict:
 
 def boxes(room: Room, thickness: float) -> dict:
     """name -> (size (3,), centre (3,)) in the room frame: slabs of ``thickness`` just
-    outside the room's inside (floor below z = 0, walls past lo / hi, ceiling above);
-    walls with openings are several slabs (``wall_+x.1`` ..) around the holes."""
-    (x0, y0), (x1, y1), h, t = room.lo, room.hi, room.height, thickness
-    w, d = x1 - x0 + 2 * t, y1 - y0 + 2 * t
-    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-    out = {
-        "floor": ([w, d, t], [cx, cy, -t / 2]),
-        "ceiling": ([w, d, t], [cx, cy, h + t / 2]),
-    }
-    for side in ("-x", "+x", "-y", "+y"):
-        k, axis = room.along(side), "xy".index(side[1])
-        across = room.wall(side).position + (t / 2 if side[0] == "+" else -t / 2)
-        lo, hi = room.lo[k] - t, room.hi[k] + t  # the corners are filled
-        for i, (a0, a1, z0, z1) in enumerate(wall_pieces(room, side, lo, hi)):
+    outside the room's inside (floor below z = 0, walls past the outline, ceiling
+    above); floor and ceiling are several slabs (``floor.1`` ..) for a room with
+    notches, walls with openings several (``wall_+x.1`` ..) around the holes."""
+    import shapely
+
+    h, t = room.height, thickness
+    out = {}
+    grown = shapely.Polygon(room.outline()).buffer(t, join_style="mitre")
+    for i, (x0, y0, x1, y1) in enumerate(rectangles(grown)):
+        sfx = f".{i}" if i else ""
+        size, c = [x1 - x0, y1 - y0, t], [(x0 + x1) / 2, (y0 + y1) / 2]
+        out["floor" + sfx] = (size, [*c, -t / 2])
+        out["ceiling" + sfx] = (size, [*c, h + t / 2])
+    for name, e in wall_names(room):
+        k, axis = room.along(e.side), "xy".index(e.side[1])
+        across = e.position + (t / 2 if e.side[0] == "+" else -t / 2)
+        # outer corners are filled; at a notch's inner corner the two walls meet
+        lo = e.start - (t if e.convex[0] else 0.0)
+        hi = e.end + (t if e.convex[1] else 0.0)
+        for i, (a0, a1, z0, z1) in enumerate(wall_pieces(room, e.side, lo, hi, e.position)):
             size, centre = np.zeros(3), np.zeros(3)
             size[axis], size[k], size[2] = t, a1 - a0, z1 - z0
             centre[axis], centre[k], centre[2] = across, (a0 + a1) / 2, (z0 + z1) / 2
-            out[f"wall_{side}" + (f".{i}" if i else "")] = (size.tolist(), centre.tolist())
+            out[name + (f".{i}" if i else "")] = (size.tolist(), centre.tolist())
     return out
 
 
@@ -124,7 +170,7 @@ def cutters(room: Room, thickness: float) -> list[tuple[np.ndarray, np.ndarray]]
     out = []
     for o in room.openings:
         axis, k = "xy".index(o.side[1]), room.along(o.side)
-        pos = room.wall(o.side).position
+        pos = room.opening_position(o)
         across = (pos - 0.05, pos + thickness + 0.05) if o.side[0] == "+" else (
             pos - thickness - 0.05, pos + 0.05)  # fmt: skip
         lo, hi = np.zeros(3), np.zeros(3)
@@ -154,7 +200,7 @@ def opening_matrix(room: Room, opening, bounds: np.ndarray, thickness: float) ->
     S = np.diag([1.0, opening.width / (hi[1] - lo[1]), opening.height / (hi[2] - lo[2])])
     anchor = np.array([(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]])
     centre = np.zeros(3)
-    centre[axis] = room.wall(side).position + outward * thickness / 2
+    centre[axis] = room.opening_position(opening) + outward * thickness / 2
     centre[k] = (opening.start + opening.end) / 2
     centre[2] = opening.bottom
     A = room.pose()[:3, :3] @ R @ S

@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from real2proc.geometry import metric_depth
 from real2proc.geometry.planes import extract_planes, fit_plane
 from real2proc.geometry.scale import (
     Config,
@@ -134,12 +135,16 @@ def _door_scene(tmp_path, geom, to_model, z=DOOR["z"], box=(10, 5, 30, 40)):
     return inst
 
 
-def _cfg(**kw):
+def _cfg_dict(**kw):
     import yaml
 
     d = yaml.safe_load((Path(__file__).parents[1] / "configs/scale.yaml").read_text())
     d.update(kw)
-    return Config.from_dict(d)
+    return d
+
+
+def _cfg(**kw):
+    return Config.from_dict(_cfg_dict(**kw))
 
 
 def _deg(a, b):
@@ -195,21 +200,52 @@ def test_gravity_from_cameras():
 # --- scale ------------------------------------------------------------------------------
 
 
-def test_scale_from_room_and_door(tmp_path):
+def test_scale_from_door(tmp_path):
     geom, _up, to_model = _scene()
     inst = _door_scene(tmp_path, geom, to_model)
     res = estimate(geom, _cfg(), tmp_path, inst)
-    cues = {c.name: c for c in res.cues}
-    assert (
-        cues["camera_height"].used
-        and abs(cues["camera_height"].measured * SCALE - CAM_HEIGHT) < 0.05
-    )
-    assert cues["ceiling_height"].used and abs(cues["ceiling_height"].scale - SCALE) / SCALE < 0.02
-    door = cues["object 0 (door)"]
-    assert door.used and abs(door.scale - SCALE) / SCALE < 0.03
-    # the door outweighs the camera height prior
+    # no assumed camera or ceiling height: the door is the only guess
+    assert [c.name for c in res.cues] == ["object 0 (door)"]
+    door = res.cues[0]
+    assert door.used and door.kind == "prior" and abs(door.scale - SCALE) / SCALE < 0.03
     assert res.source == "estimate" and abs(res.scale - SCALE) / SCALE < 0.03
     assert res.gravity.wall_tilt < 1.0 and res.warnings(5.0, 0.15) == []
+
+
+def test_no_cue_no_scale():
+    geom, _, _ = _scene()
+    res = estimate(geom, _cfg())
+    assert res.cues == [] and res.scale is None and res.source == "none"
+
+
+def test_frame_ratios():
+    geom, _, _ = _scene()
+    rng = np.random.default_rng(0)
+    metric = geom.depth * SCALE * (1 + rng.normal(0, 0.05, geom.depth.shape))
+    metric[3] *= 3.0  # one keyframe badly off: the median over keyframes ignores it
+    cfg = metric_depth.Config(min_pixels=100)
+    r = metric_depth.frame_ratios(geom.depth, geom.depth_conf, metric, cfg)
+    assert np.all(np.abs(np.delete(r, 3) / SCALE - 1) < 0.02) and r[3] > 2 * SCALE
+    assert abs(np.median(r) / SCALE - 1) < 0.02
+    # too few pixels in range: no guess
+    far = np.where(np.arange(len(metric))[:, None, None] == 0, 50.0, metric)
+    assert np.isnan(metric_depth.frame_ratios(geom.depth, geom.depth_conf, far, cfg)[0])
+
+
+def test_metric_depth_beats_priors_and_measured_beats_both(tmp_path):
+    geom, _, to_model = _scene()
+    inst = _door_scene(tmp_path, geom, to_model)
+    rng = np.random.default_rng(0)
+    ratios = SCALE * 1.1 * (1 + rng.normal(0, 0.03, geom.num_frames))  # 10% too large
+    ratios[2] = np.nan
+    res = estimate(geom, _cfg(), tmp_path, inst, metric_ratios=ratios)
+    cue = next(c for c in res.cues if c.name == "metric_depth")
+    assert cue.kind == "learned" and cue.detail["frames"] == geom.num_frames - 1
+    assert abs(res.scale / (SCALE * 1.1) - 1) < 0.03  # not the door's
+    res = estimate(geom, _cfg(), tmp_path, inst, metric_ratios=ratios, camera_height=1.6)
+    assert abs(res.scale / (SCALE * 1.6 / CAM_HEIGHT) - 1) < 0.05  # the measured height
+    none = estimate(geom, _cfg(), metric_ratios=np.full(5, np.nan))
+    assert none.scale is None and not none.cues[0].used
 
 
 def test_cut_off_door_is_skipped(tmp_path):
@@ -243,11 +279,13 @@ def test_known_height_wins(tmp_path):
         estimate(geom, _cfg(), tmp_path, inst, known={"fridge": 1.8})
 
 
-def test_camera_height_override():
+def test_camera_height_given():
     geom, _, _ = _scene()
-    res = estimate(geom, _cfg(ceiling_height=(2.5, 5.0)), camera_height=1.6)
-    cam = next(c for c in res.cues if c.name == "camera_height")
-    assert cam.size == 1.6 and abs(res.scale - SCALE * 1.6 / CAM_HEIGHT) / SCALE < 0.05
+    res = estimate(geom, _cfg(), camera_height=1.6)
+    (cam,) = res.cues
+    assert cam.name == "camera_height" and cam.kind == "measured" and cam.size == 1.6
+    assert abs(cam.measured * SCALE - CAM_HEIGHT) < 0.05
+    assert abs(res.scale - SCALE * 1.6 / CAM_HEIGHT) / SCALE < 0.05
 
 
 def test_combine_ignores_one_bad_cue():
@@ -261,6 +299,10 @@ def test_combine_ignores_one_bad_cue():
     assert scale in (2.0, 2.0 / 1.02)
     assert abs(disagreement(cues, scale) - np.log(2 * scale / 2.0)) < 0.03  # the bad cue
     assert combine([Cue("x", None, 1.0, 0.1, used=False)]) is None
+    # the best kind decides, however many priors disagree
+    kinds = cues + [Cue("m", 1.0, 3.0, 1.0, kind="learned")]
+    assert combine(kinds) == 3.0
+    assert combine(kinds + [Cue("k", 1.0, 5.0, 1.0, kind="measured")]) == 5.0
 
 
 def test_parse_known():
@@ -293,12 +335,16 @@ def test_upright_transform():
 
 
 def test_run_scale_script(tmp_path):
+    import yaml
+
     geom, up, to_model = _scene()
     _door_scene(tmp_path, geom, to_model)
+    cfg = _cfg_dict()
+    cfg["metric_depth"]["enabled"] = False  # no GPU model in the tests
+    (tmp_path / "scale.yaml").write_text(yaml.safe_dump(cfg))
     script = Path(__file__).parents[1] / "scripts/run_scale.py"
-    out = subprocess.run(
-        [sys.executable, str(script), str(tmp_path)], capture_output=True, text=True, check=False
-    )
+    cmd = [sys.executable, str(script), str(tmp_path), "--config", str(tmp_path / "scale.yaml")]
+    out = subprocess.run(cmd, capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
     g = Geometry.load(tmp_path / "geometry.npz")
     assert abs(g.scale - SCALE) / SCALE < 0.03 and _deg(g.gravity, up) < 1.0
@@ -306,9 +352,7 @@ def test_run_scale_script(tmp_path):
     info = json.loads((tmp_path / "scale.json").read_text())
     assert info["gravity_source"] == "floor" and info["scale_source"] == "estimate"
     # rerun is skipped without --force
-    again = subprocess.run(
-        [sys.executable, str(script), str(tmp_path)], capture_output=True, text=True, check=False
-    )
+    again = subprocess.run(cmd, capture_output=True, text=True, check=False)
     assert "skipping" in again.stdout
 
 
@@ -326,9 +370,9 @@ def test_load_ply_roundtrip(tmp_path):
 def test_warnings(tmp_path):
     geom, _, to_model = _scene()
     inst = _door_scene(tmp_path, geom, to_model)
-    res = estimate(geom, _cfg(camera_height=(2.2, 0.15)), tmp_path, inst)  # a wrong prior
+    res = estimate(geom, _cfg(), tmp_path, inst, camera_height=2.2)  # a wrong height
     (w,) = res.warnings(5.0, 0.15)
-    assert "camera_height" in w and "disagree" in w
+    assert "door" in w and "disagree" in w
     up = res.gravity.up
     side = np.cross(up, [1.0, 0, 0])
     tilted = up + np.tan(np.radians(10)) * side / np.linalg.norm(side)

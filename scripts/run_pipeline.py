@@ -32,12 +32,14 @@ def main():
     ap.add_argument("--known", nargs="+", metavar="NAME=METRES", help="run_scale.py --known")
     ap.add_argument("--scale", type=float, help="run_scale.py --scale")
     ap.add_argument("--camera-height", type=float, help="run_scale.py --camera-height")
+    ap.add_argument("--num-keyframes", type=int, help="run_geometry.py --num-keyframes")
     args = ap.parse_args()
     if NAMES.index(args.first) > NAMES.index(args.last):
         ap.error(f"--from {args.first} comes after --to {args.last}")
     try:
         run(args.video, args.out, args.first, args.last, args.force, known=args.known,
-            scale=args.scale, camera_height=args.camera_height)  # fmt: skip
+            scale=args.scale, camera_height=args.camera_height,
+            num_keyframes=args.num_keyframes)  # fmt: skip
     except (ValueError, RuntimeError) as e:
         sys.exit(str(e))
     except subprocess.CalledProcessError as e:

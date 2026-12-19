@@ -8,9 +8,10 @@ run_instances.py (object masks, removed before looking for walls).
 
 In the upright frame (metres, +z up, floor at z = 0): walls are planes fitted to the
 scan, snapped to a rectangle; sides the video never saw are closed just past everything
-seen; the ceiling is the scan's, or 2.6 m (room/layout.py). Every object found as a door or
-window goes in its closest wall (seen or not), where it is along that wall, measured by
-casting its masks onto the wall (room/openings.py).
+seen, and corners of the rectangle it found empty are cut out (an L-shaped room); the
+ceiling is the scan's, or 2.6 m (room/layout.py). Every object found as a door or window
+goes in its closest wall (seen or not), as wide and tall as its points
+(room/openings.py).
 The wall, floor and ceiling materials are Infinigen's (class, seed) that look most like
 crops of those surfaces in the keyframes (room/materials.py; the library of renders is
 built in data/room_materials/ on first use, about a minute). Writes <scene>/room.json
@@ -62,15 +63,12 @@ def up(x: np.ndarray, T: np.ndarray) -> np.ndarray:
 def find_openings(scene: Path, room, objects: dict, cfg: openings.Config):
     """Doors and windows among the stage B objects, each in its closest wall; and
     {object id: why not} for any that could not be."""
-    geom = Geometry.load(scene / "geometry.npz")
-    instances = Instances.load(scene)
     found, rejected = [], {}
-    for o in instances.objects:
+    for o in Instances.load(scene).objects:
         if o.generator not in openings.KINDS:
             continue
-        rays = openings.mask_rays(geom, instances.masks[o.id], room.upright, cfg.pixel_stride)
         pts = objects.get(o.id, np.zeros((0, 3)))
-        opening, why = openings.locate(room, o.id, o.generator, pts, rays, cfg)
+        opening, why = openings.locate(room, o.id, o.generator, pts, cfg, len(o.keyframes))
         if opening is None:
             rejected[o.id] = f"{o.generator}: {why}"
         else:
@@ -81,11 +79,11 @@ def find_openings(scene: Path, room, objects: dict, cfg: openings.Config):
 def write_ply(scene: Path, room: Room):
     import trimesh
 
-    box = trimesh.creation.box(extents=[*room.size, room.height])
-    box.invert()  # faces point inwards: seen from outside, the room is see-through
-    box.apply_translation([*(room.lo + room.hi) / 2, room.height / 2])
-    box.apply_transform(room.pose())
-    box.export(scene / "room.ply")
+    from real2proc.assembly.room import surfaces
+
+    # floor, walls (with their openings) and ceiling, facing inwards: seen from outside,
+    # the room is see-through
+    trimesh.util.concatenate(list(surfaces(room).values())).export(scene / "room.ply")
     print(f"wrote {scene / 'room.ply'} (open with points_upright.ply)")
 
 
@@ -176,8 +174,13 @@ def main():
         how = (f"seen: {w.num_points} points, leaning {w.tilt_deg:.0f} deg" if w.observed
                else "not seen: closed past the scan")  # fmt: skip
         print(f"  wall {w.side}  at {w.position:6.2f} m  {how}")
+    for n in room.notches:
+        lo, hi = room.notch_box(n)
+        print(f"  corner {n.corner} cut out: {hi[0] - lo[0]:.2f} x {hi[1] - lo[1]:.2f} m "
+              "(not seen: walls just past the scan)")  # fmt: skip
     for o in room.openings:
-        print(f"  {o.kind} (object {o.object_id}) in wall {o.side}: {o.width:.2f} m wide, "
+        wall = o.side if room.edge_of(o) is None or room.edge_of(o).box else f"{o.side} of a notch"
+        print(f"  {o.kind} (object {o.object_id}) in wall {wall}: {o.width:.2f} m wide, "
               f"{o.bottom:.2f}-{o.top:.2f} m high, from {o.num_views} keyframes")  # fmt: skip
     for oid, why in sorted(rejected.items()):
         print(f"  object {oid} is not a door / window in a wall: {why}")

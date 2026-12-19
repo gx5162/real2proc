@@ -6,11 +6,19 @@ This module finds
 - **gravity** (the world up vector): from the floor plane's normal; else from the walls
   (up is perpendicular to every wall normal); else from the cameras (phones are held
   roughly upright, so the average image-down axis points roughly down).
-- **scale** (metres per model unit): every size we can both measure and predict gives
-  one guess, ``known size / measured size``: camera height above the floor, floor to
-  ceiling, and the height of objects of standard size (doors, fridges) from stage B.
-  Guesses are weighted by how tight the prior is and combined by a weighted median, so
-  one bad guess (a door cut off by the frame) cannot drag the result.
+- **scale** (metres per model unit): every size we know in metres and can measure in
+  model units gives one guess, ``metres / measured size``. Guesses are of three kinds,
+  and the scale comes from the best kind there is:
+
+  1. ``measured``: sizes you measured yourself (``--known door=2.10``, the height you
+     held the phone at, ``--camera-height``);
+  2. ``learned``: metric depth from MoGe-2 against VGGT's depth, over the keyframes
+     (geometry/metric_depth.py; computed by run_scale.py, passed in as ratios);
+  3. ``prior``: the height of objects of standard size (doors, fridges) from stage B.
+
+  Within a kind, guesses are weighted by how tight they are and combined by a weighted
+  median, so one bad guess (a door cut off by the frame) cannot drag the result. Every
+  guess is kept in scale.json, and one far from the result raises a warning.
 
 Nothing is rescaled: geometry.npz keeps model units and gets ``scale`` and ``gravity``.
 """
@@ -22,12 +30,14 @@ from pathlib import Path
 
 import numpy as np
 
+from real2proc.geometry import metric_depth
 from real2proc.geometry.planes import Plane, extract_planes
 from real2proc.geometry.unproject import load_ply, point_cloud
 from real2proc.io.geometry import Geometry
 
-VERSION = 1
+VERSION = 2
 JSON_NAME = "scale.json"
+KINDS = ("measured", "learned", "prior")  # best first
 
 
 @dataclass
@@ -49,9 +59,9 @@ class Config:
     # gravity
     max_floor_tilt: float = 35.0  # degrees between the camera prior and a floor normal
     min_wall_angle: float = 60.0  # degrees between the camera prior and a wall normal
-    # scale priors
-    camera_height: tuple[float, float] = (1.40, 0.15)
-    ceiling_height: tuple[float, float] = (2.50, 0.20)
+    # scale
+    metric_depth: metric_depth.Config = field(default_factory=metric_depth.Config)
+    camera_height_std: float = 0.05  # metres, of a camera height you give (--camera-height)
     objects: dict[str, Prior] = field(default_factory=dict)
     contact_tol: float = 0.1  # object bottom within this fraction of its height of the floor
     border_px: int = 3  # boxes this close to the image edge are cut off
@@ -64,9 +74,7 @@ class Config:
     def from_dict(cls, d: dict) -> Config:
         d = dict(d)
         d["objects"] = {k: Prior(**v) for k, v in (d.get("objects") or {}).items()}
-        for k in ("camera_height", "ceiling_height"):
-            if k in d:
-                d[k] = tuple(d[k])
+        d["metric_depth"] = metric_depth.Config.from_dict(d.get("metric_depth") or {})
         return cls(**d)
 
 
@@ -74,12 +82,14 @@ class Config:
 class Cue:
     """One scale guess: something of known size, measured in model units."""
 
-    name: str  # "camera_height", "ceiling_height" or "object <id> (<generator>)"
+    name: str  # "camera_height", "metric_depth" or "object <id> (<generator>)"
     measured: float | None  # model units
     size: float  # metres
     std: float  # metres
     used: bool = True
     note: str = ""
+    kind: str = "prior"  # "measured", "learned" or "prior" (KINDS)
+    detail: dict | None = None
 
     @property
     def scale(self) -> float | None:
@@ -100,6 +110,8 @@ class Cue:
             "weight": round(self.weight, 2),
             "used": bool(self.used),
             "note": self.note,
+            "kind": self.kind,
+            **({"detail": self.detail} if self.detail else {}),
         }
 
 
@@ -266,23 +278,32 @@ def _up_from_walls(walls: list[Plane], prior: np.ndarray) -> np.ndarray | None:
 # --- scale ----------------------------------------------------------------------------
 
 
-def plane_cues(geom: Geometry, gravity: Gravity, cfg: Config, camera_height=None) -> list[Cue]:
-    cues = []
-    size, std = (camera_height, 0.05) if camera_height else cfg.camera_height
+def camera_height_cue(geom: Geometry, gravity: Gravity, height: float, std: float) -> Cue:
+    """The height you held the camera at (metres) against the cameras' median height
+    above the floor."""
     if gravity.floor is None:
-        cues.append(Cue("camera_height", None, size, std, False, "no floor found"))
-    else:
-        h = float(np.median(geom.camera_centers() @ gravity.up)) - gravity.floor_height
-        ok = h > 0
-        cues.append(Cue("camera_height", h, size, std, ok, "" if ok else "floor above cameras"))
-    size, std = cfg.ceiling_height
-    if gravity.floor is None or gravity.ceiling is None:
-        missing = "floor" if gravity.floor is None else "ceiling"
-        cues.append(Cue("ceiling_height", None, size, std, False, f"no {missing} found"))
-    else:
-        h = float(gravity.ceiling.centroid @ gravity.up) - gravity.floor_height
-        cues.append(Cue("ceiling_height", h, size, std, h > 0))
-    return cues
+        return Cue("camera_height", None, height, std, False, "no floor found", "measured")
+    h = float(np.median(geom.camera_centers() @ gravity.up)) - gravity.floor_height
+    ok = h > 0
+    note = "" if ok else "floor above cameras"
+    return Cue("camera_height", h, height, std, ok, note, "measured")
+
+
+def metric_cue(ratios: np.ndarray, unit: float) -> Cue:
+    """The keyframes' metric depth guesses (metric_depth.frame_ratios) as one cue: the
+    median scene depth, ``unit`` model units, is their median times that in metres."""
+    r = np.asarray(ratios, dtype=np.float64)
+    good = np.isfinite(r)
+    detail = {"frames": int(good.sum()), "of": len(r)}
+    if not good.any():
+        return Cue("metric_depth", None, 1.0, 1.0, False, "no keyframe", "learned", detail)
+    s = float(np.median(r[good]))
+    rel = metric_depth.spread(r) if good.sum() >= 4 else 0.1
+    detail |= {"frame_spread": round(rel, 4), "ratios": [round(float(x), 5) for x in r]}
+    size = s * unit
+    # the error of a median of n guesses: ~1.25 std / sqrt(n)
+    std = max(1.25 * rel / np.sqrt(good.sum()), 0.005) * size
+    return Cue("metric_depth", unit, size, std, True, "", "learned", detail)
 
 
 def parse_known(items: list[str]) -> dict[str, float]:
@@ -314,11 +335,12 @@ def object_cues(
             known_used.add(key)
             size = known[key]
             prior = Prior(size, cfg.known_std * size, prior.on_floor if prior else False)
+        kind = "measured" if key in known else "prior"
         if prior is None:
             continue
         name = f"object {obj.id} ({obj.generator})"
         if not obj.points or obj.num_points < 50:
-            cues.append(Cue(name, None, prior.height, prior.std, False, "no points"))
+            cues.append(Cue(name, None, prior.height, prior.std, False, "no points", kind))
             continue
         pts, _ = load_ply(scene_dir / obj.points)
         h = pts.astype(np.float64) @ gravity.up
@@ -336,7 +358,7 @@ def object_cues(
             note = "" if ok else "bottom cut off by the image edge in every keyframe"
         if ok and not top_seen:
             ok, note = False, "top cut off by the image edge in every keyframe"
-        cues.append(Cue(name, float(measured), prior.height, prior.std, ok, note))
+        cues.append(Cue(name, float(measured), prior.height, prior.std, ok, note, kind))
     unused = set(known) - known_used
     if unused:
         ids = sorted(
@@ -347,11 +369,15 @@ def object_cues(
 
 
 def combine(cues: list[Cue]) -> float | None:
-    """Weighted median of the used cues' scales."""
+    """Weighted median of the scales of the used cues of the best kind there is
+    (KINDS: measured, then learned, then prior)."""
     used = [c for c in cues if c.used and c.scale is not None]
-    if not used:
-        return None
-    return _weighted_median(np.array([c.scale for c in used]), np.array([c.weight for c in used]))
+    for kind in KINDS:
+        best = [c for c in used if c.kind == kind]
+        if best:
+            x = np.array([c.scale for c in best])
+            return _weighted_median(x, np.array([c.weight for c in best]))
+    return None
 
 
 def disagreement(cues: list[Cue], scale: float) -> float | None:
@@ -374,15 +400,22 @@ def estimate(
     known: dict | None = None,
     camera_height: float | None = None,
     manual_scale: float | None = None,
+    metric_ratios: np.ndarray | None = None,
 ) -> Result:
     """Gravity and scale for one scene. ``instances`` (stage B) adds object cues;
-    ``known`` maps generator names or object ids to measured heights in metres."""
+    ``known`` maps generator names or object ids to measured heights in metres;
+    ``camera_height`` is the height you held the camera at; ``metric_ratios`` are the
+    keyframes' metric depth guesses (metric_depth.frame_ratios)."""
     known = known or {}
     if known and instances is None:
         raise ValueError("--known needs stage B's instances.json in the scene")
     points, unit = scene_points(geom, cfg.conf_keep, cfg.max_points)
     gravity = estimate_gravity(geom, points, unit, cfg)
-    cues = plane_cues(geom, gravity, cfg, camera_height)
+    cues = []
+    if camera_height is not None:
+        cues.append(camera_height_cue(geom, gravity, camera_height, cfg.camera_height_std))
+    if metric_ratios is not None:
+        cues.append(metric_cue(metric_ratios, unit))
     if instances is not None:
         cues += object_cues(Path(scene_dir), instances, geom.image_size, gravity, cfg, known)
     scale = combine(cues)

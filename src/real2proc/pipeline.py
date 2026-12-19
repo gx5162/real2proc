@@ -47,12 +47,16 @@ def stage_args(
     known: list[str] | None = None,
     scale: float | None = None,
     camera_height: float | None = None,
+    num_keyframes: int | None = None,
 ) -> list[str]:
     """Command-line arguments of one stage's script."""
     if stage.name == "geometry":
         if video is None:
             raise ValueError("the geometry stage needs the video")
-        return [video, "-o", str(scene)]
+        args = [video, "-o", str(scene)]
+        if num_keyframes is not None:
+            args += ["--num-keyframes", str(num_keyframes)]
+        return args
     args = [str(scene)]
     if stage.name == "instances":
         if video is None:
@@ -82,7 +86,7 @@ def run(
 ) -> None:
     """Run stages ``first`` .. ``last`` (names in ``NAMES``); raises
     subprocess.CalledProcessError when a stage fails. ``kwargs`` go to ``stage_args``
-    (known, scale, camera_height)."""
+    (known, scale, camera_height, num_keyframes)."""
     scene = Path(scene)
     chosen = STAGES[NAMES.index(first) : NAMES.index(last) + 1]
     if not chosen:

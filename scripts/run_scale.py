@@ -4,11 +4,17 @@
     python scripts/run_scale.py outputs/scenes/kitchen --known door=2.10 --ply
     python scripts/run_scale.py outputs/scenes/kitchen --scale 1.48
 
-Run after run_instances.py: standard-size objects (doors, fridges) are the main scale
-cues. Without instances.json only the camera height and ceiling height are used.
+The scale comes from, best first (real2proc.geometry.scale):
 
---known <generator or object id>=<metres> gives an object height you measured; it
-outweighs every prior. --scale sets the scale outright (gravity is still estimated).
+1. sizes you measured: --known <generator or object id>=<metres> (an object's height),
+   --camera-height <metres> (how high you held the phone);
+2. metric depth: MoGe-2 (geometry/metric_depth.py) on the keyframes in <scene>/frames,
+   given VGGT's focal length, against VGGT's depth (needs a GPU; metric_depth in
+   configs/scale.yaml);
+3. standard sizes of stage B objects (doors, fridges), if run after run_instances.py.
+
+All are listed in scale.json; one far from the result raises a warning. --scale sets
+the scale outright (gravity is still estimated).
 
 Fills ``scale`` and ``gravity`` in <scene>/geometry.npz (cameras, depth and stage B's
 outputs stay in model units) and writes <scene>/scale.json: the floor plane, every
@@ -26,6 +32,8 @@ from pathlib import Path
 import numpy as np
 import yaml
 
+from real2proc.geometry import metric_depth
+from real2proc.geometry.frames import load_frames
 from real2proc.geometry.scale import (
     JSON_NAME,
     Config,
@@ -63,10 +71,18 @@ def main():
     if (scene / INSTANCES_JSON).exists():
         instances = Instances.load(scene)
     else:
-        print(f"no {INSTANCES_JSON}: no object cues, only camera and ceiling height")
+        print(f"no {INSTANCES_JSON}: no object cues")
+    ratios = None
+    if cfg.metric_depth.enabled and args.scale is None:
+        print(f"metric depth: {cfg.metric_depth.model} on {geom.num_frames} keyframes ...",
+              flush=True)  # fmt: skip
+        images = load_frames(scene / "frames", geom.frame_ids)
+        depth = metric_depth.predict(images, geom.intrinsics, cfg.metric_depth)
+        ratios = metric_depth.frame_ratios(geom.depth, geom.depth_conf, depth, cfg.metric_depth)
     try:
         known = parse_known(args.known)
-        res = estimate(geom, cfg, scene, instances, known, args.camera_height, args.scale)
+        res = estimate(geom, cfg, scene, instances, known, args.camera_height, args.scale,
+                       ratios)  # fmt: skip
     except ValueError as e:
         sys.exit(str(e))
 
@@ -80,10 +96,10 @@ def main():
         s = f"{c.scale:.3f}" if c.scale else "  -  "
         m = f"{c.measured:.3f}" if c.measured else "  -  "
         flag = "used" if c.used else f"skipped: {c.note}"
-        print(f"  {c.name:28s} {m} units, prior {c.size:.2f} m -> {s}  {flag}")
+        print(f"  {c.name:28s} {c.kind:8s} {m} units, {c.size:.2f} m -> {s}  {flag}")
     if res.scale is None:
         sys.exit(
-            "no scale cue found (no floor, no measurable object); nothing written. Pass "
+            "no scale cue found (no metric depth, no measurable object); nothing written. Pass "
             "--known <generator or id>=<metres> or --scale <metres per unit>."
         )
     print(f"scale = {res.scale:.4f} m/unit ({res.source}); "
@@ -97,8 +113,6 @@ def main():
     print(f"wrote scale and gravity to {scene / 'geometry.npz'}, details in {scene / JSON_NAME}")
 
     if args.ply:
-        from real2proc.geometry.frames import load_frames
-
         images = load_frames(scene / "frames", geom.frame_ids)
         pts, cols = point_cloud(geom, images, keep=cfg.conf_keep, stride=2, metric=False)
         T = upright_transform(g.up, g.floor_height, res.scale)

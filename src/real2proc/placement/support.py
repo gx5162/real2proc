@@ -29,7 +29,7 @@ import numpy as np
 from real2proc.placement.obb import Box
 
 SMALL = ["box", "lamp", "trash", "microwave", "toaster", "pepper_grinder", "soap_dispenser",
-         "plier", "faucet"]  # fmt: skip
+         "plier", "faucet", "stovetop"]  # fmt: skip
 SUPPORTS = ["desk", "sidetable_desk", "dining_table", "coffee_table", "side_table", "tv_stand",
             "cabinet", "drawer", "bookcase", "large_shelf", "cell_shelf", "refrigerator",
             "dishwasher", "oven", "box"]  # fmt: skip

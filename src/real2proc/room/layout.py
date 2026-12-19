@@ -1,4 +1,5 @@
-"""The room around the scan: a box with four walls, a floor and a ceiling (numpy only).
+"""The room around the scan: a box with four walls, a floor and a ceiling, with its empty
+corners cut out (numpy + scipy + shapely).
 
 Everything is in the upright frame (metres, +z up, floor at z = 0,
 ``geometry.scale.upright_transform``):
@@ -16,7 +17,15 @@ Everything is in the upright frame (metres, +z up, floor at z = 0,
    seen there and the cameras.
 5. **Height.** A horizontal plane above the cameras is the ceiling; else
    ``default_height``, raised to clear the cameras and to reach the highest points.
-6. **Type.** Infinigen's room type (it picks materials and fixtures) from the stage B
+6. **Notches.** A box around a scan that turns a corner (an L-shaped room, a hallway
+   off one side) is mostly empty floor the video never saw. Everything seen (the
+   points, the objects and the camera path) is marked on a grid, grown by
+   ``notch_margin`` (and the camera path by ``camera_clearance``); at each corner of the
+   box the largest empty rectangle from that corner is cut out when both its sides are
+   at least ``min_notch``. Larger first; one is kept only while the room stays one
+   piece, nowhere narrower than ``min_width``. The cuts' walls are not seen: like the
+   box's unseen walls, they close the room just past what was seen.
+7. **Type.** Infinigen's room type (it picks materials and fixtures) from the stage B
    objects: a fridge or oven makes a kitchen.
 """
 
@@ -27,7 +36,7 @@ from dataclasses import dataclass, field, fields
 import numpy as np
 
 from real2proc.geometry.planes import Plane, extract_planes
-from real2proc.io.room import ROOM_TYPES, SIDES, Room, Wall
+from real2proc.io.room import CORNERS, ROOM_TYPES, SIDES, Notch, Room, Wall
 
 
 @dataclass
@@ -58,6 +67,16 @@ class Config:
     default_height: float = 2.6
     ceiling_clearance: float = 0.3
     height_percentile: float = 99.0
+    # notches (empty corners cut from the box): a grid of notch_cell metres, a cell seen
+    # with at least notch_min_points points in it; a notch is notch_margin clear of
+    # everything seen, at least min_notch on both sides, and leaves the room nowhere
+    # narrower than min_width
+    notches: bool = True
+    notch_cell: float = 0.1
+    notch_min_points: int = 2
+    notch_margin: float = 0.3
+    min_notch: float = 1.0
+    min_width: float = 1.0
     # room type: the first type any of whose generators was found; else default_type
     room_types: dict = field(default_factory=lambda: {"kitchen": ["refrigerator", "oven",
                              "dishwasher", "stovetop", "microwave", "toaster"]})  # fmt: skip
@@ -112,6 +131,90 @@ def footprint_yaw(xy: np.ndarray, step_deg: float = 1.0) -> float:
         if area < best_area:
             best, best_area = float(np.radians(deg)), area
     return best
+
+
+def _corner_notch(seen: np.ndarray, room: Room, corner: str, cfg: Config) -> Notch | None:
+    """The largest rectangle from the box corner ``corner`` with no seen cell in it
+    (``seen``: (X, Y) bool on the room's grid from lo, ``notch_cell`` metres); None when
+    it is less than ``min_notch`` on either side."""
+    flip = [corner[0] == "+", corner[2] == "+"]
+    g = seen[::-1] if flip[0] else seen
+    g = g[:, ::-1] if flip[1] else g
+    # per column (x from the corner): empty cells from the corner along y
+    hit = g.any(axis=1)
+    free = np.where(hit, g.argmax(axis=1), g.shape[1])
+    # a rectangle w columns wide is as tall as the lowest of its columns
+    height = np.minimum.accumulate(free)
+    width = np.arange(1, len(height) + 1)
+    k = int(np.argmax(width * height))
+    # the grid runs from lo: on the far side of the box its last cell is cut short
+    cells = np.array([width[k], height[k]])
+    inner = room.lo + np.where(flip, np.array(seen.shape) - cells, cells) * cfg.notch_cell
+    w, h = np.abs(np.where(flip, room.hi, room.lo) - inner)
+    if min(w, h) < cfg.min_notch or not ((room.lo < inner) & (inner < room.hi)).all():
+        return None
+    return Notch(corner, float(inner[0]), float(inner[1]))
+
+
+def _valid(room: Room, cfg: Config) -> bool:
+    """A simple outline, nowhere narrower than ``min_width``: shrunk by half of it and
+    grown back, it is one piece and the same polygon (a narrow neck splits it, a narrow
+    strip is lost)."""
+    import shapely
+
+    poly = shapely.Polygon(room.outline())
+    if not poly.is_valid:
+        return False
+    core = poly.buffer(-cfg.min_width / 2 + 1e-6, join_style="mitre")
+    if not isinstance(core, shapely.Polygon) or core.is_empty:
+        return False
+    back = core.buffer(cfg.min_width / 2 - 1e-6, join_style="mitre")
+    return poly.difference(back).area < 1e-4
+
+
+def find_notches(room: Room, seen_xy: np.ndarray, camera_xy: np.ndarray, cfg: Config):
+    """Cut the empty corners from ``room``'s box (in place): ``seen_xy`` (P, 2) and the
+    camera path ``camera_xy`` (N, 2), room frame. Returns info per corner."""
+    from scipy import ndimage
+
+    c = cfg.notch_cell
+    shape = np.maximum(np.ceil(room.size / c).astype(int), 1)
+
+    def grid(xy):
+        idx = np.floor((xy - room.lo) / c).astype(int)
+        ok = ((idx >= 0) & (idx < shape)).all(axis=1)
+        counts = np.zeros(shape, int)
+        np.add.at(counts, tuple(idx[ok].T), 1)
+        return counts
+
+    def grow(mask, metres):
+        r = int(np.ceil(metres / c))
+        yy, xx = np.mgrid[-r : r + 1, -r : r + 1]
+        return ndimage.binary_dilation(mask, structure=xx**2 + yy**2 <= r * r) if r else mask
+
+    # the camera path: every keyframe and the line between consecutive ones
+    if len(camera_xy) > 1:
+        t = np.linspace(0, 1, 20)[:, None, None]
+        camera_xy = (camera_xy[:-1] + t * (camera_xy[1:] - camera_xy[:-1])).reshape(-1, 2)
+    seen = grow(grid(seen_xy) >= cfg.notch_min_points, cfg.notch_margin)
+    seen |= grow(grid(camera_xy) > 0, cfg.camera_clearance)
+
+    found = [n for n in (_corner_notch(seen, room, k, cfg) for k in CORNERS) if n is not None]
+    area = {n.corner: float(np.prod(np.abs(np.subtract(room.notch_box(n)[1],
+                                                       room.notch_box(n)[0])))) for n in found}  # fmt: skip
+    info = {}
+    for n in sorted(found, key=lambda n: -area[n.corner]):
+        room.notches.append(n)
+        if _valid(room, cfg):
+            info[n.corner] = {
+                "x": round(n.x, 3),
+                "y": round(n.y, 3),
+                "area": round(area[n.corner], 2),
+            }
+        else:
+            room.notches.pop()
+            info[n.corner] = "left out: the room would be split or too narrow"
+    return info
 
 
 def room_type(generators: list[str], cfg: Config) -> str:
@@ -228,4 +331,7 @@ def estimate(
         "ceiling_planes": [round(float(p.centroid[2]), 3) for p in top],
         "generators": sorted(set(generators)),
     }
-    return Room(upright, room_type(generators, cfg), float(yaw), height, observed, out, info=info)
+    room = Room(upright, room_type(generators, cfg), float(yaw), height, observed, out, info=info)
+    if cfg.notches:
+        info["notches"] = find_notches(room, seen, cams, cfg)
+    return room
