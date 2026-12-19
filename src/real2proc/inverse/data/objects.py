@@ -13,7 +13,9 @@ Generator ids and dims come from the dataset's generators.json, the order the mo
 
 Splits: "train", and "val" / "test", the two halves of the rendered test split (by
 object, ``split_held_out``): val for choosing checkpoints and settings during
-development, test for the final scores (scripts/eval_inverse.py).
+development, test for the final scores (scripts/eval_inverse.py). "held_out" is the
+whole rendered test split (val + test), for a run that chooses nothing on it
+(scripts/train_ablation.py).
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ import numpy as np
 
 from real2proc.synth.objects.datagen import LIST_FILES
 
-SPLITS = ("train", "val", "test")
+SPLITS = ("train", "val", "test", "held_out")
 DINO_SIZE = 224
 DINO_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 DINO_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
@@ -63,11 +65,14 @@ def to_dino_input(rgba: np.ndarray) -> np.ndarray:
 class ObjectViewsDataset:
     """One item per view: {"image", "x", "x_mask", "generator", "sample"}.
 
-    ``split``: "train", "val" or "test" (module docstring). ``generators``: names to use
-    (default: every generator with rendered data for ``split``). Raises if a
-    generator's data was encoded with another schema / layout than the current one."""
+    ``split``: "train", "val", "test" or "held_out" (module docstring). ``generators``:
+    names to use (default: every generator with rendered data for ``split``).
+    ``max_objects``: keep only the first this many objects of each generator (by id, so
+    every run and every model sees the same ones). Raises if a generator's data was
+    encoded with another schema / layout than the current one."""
 
-    def __init__(self, root, split: str = "train", generators: list[str] | None = None):
+    def __init__(self, root, split: str = "train", generators: list[str] | None = None,
+                 max_objects: int | None = None):  # fmt: skip
         from real2proc.inverse.encoding import ParamEncoding
         from real2proc.procgen.schema import SCHEMAS
 
@@ -89,8 +94,11 @@ class ObjectViewsDataset:
                     f"{name}: data encoded with {g['encoding']}, current encoding is {current}"
                 )
             lines = (self.root / name / LIST_FILES[rendered]).read_text().split()
-            if split != "train":
+            if split in ("val", "test"):
                 keep = set(split_held_out(line.split("/")[0] for line in lines)[split])
+                lines = [line for line in lines if line.split("/")[0] in keep]
+            if max_objects is not None:
+                keep = set(sorted({line.split("/")[0] for line in lines})[:max_objects])
                 lines = [line for line in lines if line.split("/")[0] in keep]
             self.items += [(name, line) for line in lines]
         self.generator_ids = np.array([self.index[n]["id"] for n, _ in self.items])
@@ -98,6 +106,13 @@ class ObjectViewsDataset:
 
     def __len__(self):
         return len(self.items)
+
+    def object_labels(self, name: str) -> tuple[np.ndarray, np.ndarray]:
+        """(x [M, D], x_mask [M, D]): one row per object of generator ``name``."""
+        ids = sorted({line.split("/")[0] for n, line in self.items if n == name})
+        metas = [self._sample_meta(name, sid) for sid in ids]
+        return (np.array([m["x"] for m in metas], dtype=np.float32),
+                np.array([m["x_mask"] for m in metas], dtype=np.float32))  # fmt: skip
 
     def _sample_meta(self, name: str, sid: str) -> dict:
         key = f"{name}/{sid}"
