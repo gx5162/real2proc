@@ -11,38 +11,25 @@
 # Without -n in ARGS, each task renders SAMPLES_PER_TASK samples (default 150).
 # Use NUM_TASKS = a multiple of the number of generators, so each gets the same count.
 #
-# Set up for Princeton's Adroit (the environment variables below change it):
+# Set up for Princeton's Adroit; environment variables:
 #   CONDA_MODULE  module that provides conda (default anaconda3/2025.12; "" = none)
-#   CONDA_ENV     the real2proc env: a name or a path. Default
-#                 /scratch/network/$USER/envs/real2proc: Adroit's home (9.3 GiB) is too
-#                 small for bpy + torch + Infinigen, so create it there with
+#   CONDA_ENV     env name or path. Default /scratch/network/$USER/envs/real2proc: Adroit's
+#                 home is too small for bpy + torch + Infinigen. Create it with
 #                 conda env create -p /scratch/network/$USER/envs/real2proc -f envs/real2proc.yml
-#   GPU_TYPE      a GPU type for --gres (nvidia_a100, nvidia_a40, 3g.20gb: an A100 slice);
-#                 default any free GPU
-#   ACCOUNT       Slurm account (default none: Adroit uses your default, "student")
-#   Every array task counts as one job against the QOS's per-user submit limit
-#   (MaxSubmitPU: sacctmgr show qos format=Name%20,MaxSubmitPU,MaxJobsPU), so keep
-#   NUM_TASKS + 1 below it: fewer, longer tasks. Adroit has few GPUs anyway (4 A100 +
-#   2 A40 + 8 A100 slices, shared), so more tasks would not run at once.
+#   GPU_TYPE      a GPU type for --gres (nvidia_a100, nvidia_a40, 3g.20gb); default any
+#   ACCOUNT       Slurm account (default: your default account)
+#   TEST_EVERY    each task renders n / TEST_EVERY samples as test (default 10, i.e. 10%)
+# Every array task counts against the QOS's per-user submit limit (MaxSubmitPU), so keep
+# NUM_TASKS + 1 below it: fewer, longer tasks.
 #
 # Run directly, the script submits itself as an array of NUM_TASKS GPU tasks, plus an
-# index job that runs after every task has ended (also failed ones) and writes the list
-# files, params_dict.txt and generators.json (gen_data.py --index-only). Submitting
-# again into the same OUT adds data; the new index job re-lists everything.
+# index job (gen_data.py --index-only) after every task has ended. Submitting again into
+# the same OUT adds data. Task i renders GENERATORS[i % G] with seed SLURM_JOB_ID (unique
+# per array task); its test part uses seed + 1000000000, so seeds never collide.
 #
-# As an array task, it renders n samples of one generator (gen_data.py --no-index).
-# The task seed is SLURM_JOB_ID (unique per array task), so tasks never collide.
-# Generators take turns: task i renders GENERATORS[i % G]. Each task renders n samples:
-# n / TEST_EVERY of them (environment, default 10, i.e. 10%) as the test split, the rest
-# as train, so every generator gets the same ratio. The test part uses task seed
-# SLURM_JOB_ID + 1000000000, so it never collides with a train seed.
-#
-# Budget: ~5 s per sample (24 views, 256 px) on an RTX 5080, ~6-8 s on Adroit's A100s
-# and slices, ~0.9 MB per sample. The first sample on a node also compiles the OptiX
-# kernels once (~5 min). A default task (150 samples) takes ~15-20 min (25 with the
-# compile); the default run is ~16-21 GPU-hours. A 2 h --time lands in Adroit's
-# gpu-short QOS (100 jobs submitted, 4 GPUs at once per user): ~5 h, more if the
-# GPUs are busy. A 1 h --time would land in gpu-test, which allows only 10 jobs.
+# Budget: ~6-8 s per sample (24 views, 256 px) on Adroit's A100s, ~0.9 MB per sample, plus
+# a one-time OptiX compile per node (~5 min). A default task takes ~15-20 min. A 2 h --time
+# lands in Adroit's gpu-short QOS; 1 h would land in gpu-test, which allows only 10 jobs.
 #SBATCH --job-name=r2p_datagen
 #SBATCH --gres=gpu:1
 #SBATCH --time=02:00:00

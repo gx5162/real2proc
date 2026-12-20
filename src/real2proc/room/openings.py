@@ -1,21 +1,18 @@
 """Doors and windows in the room's walls (numpy only).
 
-Every stage B object found as a door or window is in a wall. In the upright frame
-(metres, +z up, floor at z = 0), per object:
-
-1. **Its wall.** The wall of the room's outline (``Room.edges``: a box wall, or a
-   notch's), seen or not, closest to the median of its points. No wall moves.
-2. **Its extent.** The ``low_percentile``..``high_percentile`` of its points along that
-   wall and in z. A door starts at the floor; the opening stays inside the wall.
+Each stage B door or window goes in the outline wall (``Room.edges``) closest to the
+median of its upright points; its extent is the percentile range of its points along
+that wall and in z. A door starts at the floor; no wall moves.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 
 import numpy as np
 
 from real2proc.io.room import Edge, Opening, Room
+from real2proc.utils import strict_from_dict
 
 KINDS = ("door", "window")
 
@@ -31,11 +28,7 @@ class Config:
 
     @classmethod
     def from_dict(cls, d: dict) -> Config:
-        names = {f.name for f in fields(cls)}
-        unknown = set(d) - names
-        if unknown:
-            raise ValueError(f"unknown opening settings: {sorted(unknown)}")
-        return cls(**d)
+        return strict_from_dict(cls, d, "opening")
 
 
 def wall_distance(room: Room, side: str, points: np.ndarray, position: float | None = None):

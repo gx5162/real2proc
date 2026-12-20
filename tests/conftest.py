@@ -5,10 +5,8 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def _clean_blender():
-    """Remove the objects a test leaves in Blender, then orphaned data (materials, node
-    groups, meshes). Native builds leave helper objects and materials behind; left to
-    accumulate, every later build in the session gets slower (5x by the end of a full
-    run)."""
+    """Remove the objects a test leaves in Blender, then orphaned data. Leftover helper
+    objects and materials from native builds slow every later build (5x by the end)."""
     bpy = sys.modules.get("bpy")
     before = set(bpy.data.objects) if bpy else None
     yield

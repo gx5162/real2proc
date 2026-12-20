@@ -8,12 +8,9 @@ DI-PCG's ``ImageParamsDataset``, for any number of generators.
     # image [B, 3, 224, 224] (DINOv2-normalized, white background), x / x_mask [B, D],
     # generator [B]: every batch holds one generator, so D is the same within a batch
 
-Generator ids and dims come from the dataset's generators.json, the order the model's
-``generator_dims`` must use. Noise / augmentation is not applied yet.
-
-Splits: "train", and "val" / "test", the two halves of the rendered test split (by
-object, ``split_held_out``): val for choosing checkpoints and settings during
-development, test for the final scores (scripts/eval_inverse.py).
+Generator ids and dims come from generators.json (the model's ``generator_dims`` order).
+Splits: "train", and "val" / "test", the two halves (by object) of the rendered test
+split: val for model selection, test for final scores.
 """
 
 from __future__ import annotations
@@ -38,9 +35,8 @@ def load_generators(root) -> list[dict]:
 
 
 def split_held_out(sample_ids) -> dict[str, list[str]]:
-    """The rendered test split's objects of one generator -> {"val": [...], "test": [...]}:
-    ordered by a hash of the id, the first half (rounded down) is val, the rest test.
-    Fixed per object, so adding objects moves few others."""
+    """Test-split object ids -> {"val": [...], "test": [...]}, halved by a hash of the
+    id so adding objects moves few others."""
     ids = sorted(set(sample_ids), key=lambda s: (zlib.crc32(s.encode()), s))
     half = len(ids) // 2
     return {"val": sorted(ids[:half]), "test": sorted(ids[half:])}
@@ -123,9 +119,7 @@ class ObjectViewsDataset:
 
 class GeneratorBatchSampler:
     """Batches of indices that share a generator (so the param length is the same
-    within a batch). Each epoch: indices shuffled within each generator, cut into
-    batches, batches shuffled across generators. Generators are seen in proportion to
-    their data."""
+    within a batch); generators are seen in proportion to their data."""
 
     def __init__(self, generator_ids, batch_size: int, shuffle: bool = True,
                  drop_last: bool = False, seed: int = 0):  # fmt: skip

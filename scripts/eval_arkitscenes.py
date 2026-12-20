@@ -5,20 +5,14 @@ alignment and scale error, then detection and placement of furniture by 3D box I
         --gt data/arkitscenes/scenes -o outputs/eval/arkitscenes
     python scripts/eval_arkitscenes.py --summary-only -o outputs/eval/arkitscenes
 
-A scene directory is a run_pipeline.py output for <gt>/<video_id>/video.mp4 (from
-scripts/prepare_arkitscenes.py), named <video_id> or arkit_<video_id>. It needs
-geometry.npz and placements.json (stages A-D). Writes OUT/scenes/<scene>.json, then
+A scene directory is a run_pipeline.py output (stages A-D) for <gt>/<video_id>/video.mp4,
+named <video_id> or arkit_<video_id>. Writes OUT/scenes/<scene>.json, then
 OUT/summary.json and OUT/summary.md over every scene in OUT/scenes.
 
-Rows of the summary:
-- aligned: our frame fitted to ARKit's with a scale (our scale error removed, reported
-  separately); metric: rotation + translation only, our metric scale as it is.
-- asset: box of the placed asset (stage D); points: box of the object's points (stage
-  B/D's first guess, before fitting an asset).
-- recall: matched / ground-truth boxes of supported classes; "seen": only those visible
-  in at least one keyframe. Precision: matched / predictions of supported generators.
-- errors are means over matches: IoU, centre (m), size (mean relative error of height
-  and sorted footprint sides), yaw (deg, modulo 90: boxes carry no front).
+Summary rows: aligned = our frame fitted to ARKit's with a scale, metric = our metric scale
+as is; asset = box of the placed asset, points = box of the object's points. Recall "seen"
+counts only boxes visible in a keyframe. Errors are means over matches: centre (m), size
+(relative), yaw (deg, modulo 90: boxes carry no front).
 """
 
 import argparse

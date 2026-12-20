@@ -31,24 +31,11 @@
       "info": {...}                   # how each value was found (room/layout.py)
     }
 
-The room is one polygon with square corners: in the room frame (the scene frame
-turned by ``yaw`` about z), a box spanning ``lo``..``hi`` in x and y, minus a rectangle
-at any of its corners that the scan found empty (``notches``: an L-shaped room has one),
-and 0..``height`` in z. ``observed`` walls were fitted to the scan; the others close the
-room around everything that was seen. A notch spans from its box corner (``corner``:
-"-x-y" is the corner at lo) to its inner corner (``x``, ``y``). Its two sides are walls
-too, never seen; ``edges()`` lists every wall of the outline.
-
-A wall's ``plane`` is the plane fitted to the scan, ``[nx, ny, nz, d]`` with the unit
-normal pointing into the room (``n . p = d`` on it), in the scene frame; scans warp,
-so it may lean and turn a little from the box's wall. An opening spans ``start``..``end``
-along its wall (the room-frame y of an x wall, the x of a y wall) and ``bottom``..``top``
-in z; ``object_id`` is its stage B object. ``position`` is where its wall's inside face
-is (room-frame x of an x wall, y of a y wall): a notch's wall faces the same way as a box
-wall but stands elsewhere; missing, the box wall on ``side``.
-
-``floor_plan`` turns it into an Infinigen floor plan (``PredefinedFloorPlanSolver``),
-the input Infinigen builds walls, floor and ceiling from.
+The room is a box ``lo``..``hi`` in the room frame (scene frame turned by ``yaw`` about z)
+minus empty corner rectangles (``notches``), and 0..``height`` in z. ``observed`` walls
+were fitted to the scan; the others close the room around what was seen. A wall's
+``plane`` is the fitted ``[nx, ny, nz, d]`` (normal into the room, scene frame); scans warp,
+so it may differ a little from the box wall. ``floor_plan`` makes the Infinigen floor plan.
 """
 
 from __future__ import annotations
@@ -58,6 +45,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import numpy as np
+
+from real2proc.utils import rot_z
 
 VERSION = 1
 JSON_NAME = "room.json"
@@ -136,10 +125,6 @@ class Edge:
     box: bool
     convex: tuple[bool, bool]
 
-    @property
-    def length(self) -> float:
-        return self.end - self.start
-
 
 @dataclass
 class Room:
@@ -151,9 +136,8 @@ class Room:
     walls: list[Wall]
     openings: list[Opening] = field(default_factory=list)
     notches: list[Notch] = field(default_factory=list)
-    # surface ("wall", "floor", "ceiling") -> {"material": Infinigen class path,
-    # "seed": int, "score": ..} picked from the video (room/materials.py); a surface
-    # missing here gets Infinigen's own random pick for the room type
+    # surface -> {"material": Infinigen class path, "seed", "score"} (room/materials.py);
+    # a missing surface gets Infinigen's own random pick for the room type
     materials: dict = field(default_factory=dict)
     info: dict = field(default_factory=dict)
 
@@ -195,10 +179,7 @@ class Room:
 
     def pose(self) -> np.ndarray:
         """(4, 4) room frame -> scene frame: a turn by ``yaw`` about z."""
-        c, s = np.cos(self.yaw), np.sin(self.yaw)
-        T = np.eye(4)
-        T[:2, :2] = [[c, -s], [s, c]]
-        return T
+        return rot_z(self.yaw, homogeneous=True)
 
     def corners(self) -> np.ndarray:
         """(4, 2) corners of the box in the scene frame, counter-clockwise."""

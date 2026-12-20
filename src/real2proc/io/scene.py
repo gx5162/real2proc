@@ -1,7 +1,6 @@
 """Stage E output: the scene program (``<scene>/scene.json``). numpy only.
 
-Everything needed to rebuild the scene from Infinigen generators, plus where each
-object came from:
+Everything needed to rebuild the scene from Infinigen generators:
 
     {
       "version": 1,
@@ -24,11 +23,8 @@ object came from:
 
 An asset point q (the generator's own frame, as ``build_asset`` makes it) goes to
 ``pose @ [stretch * q, 1]``; a point of the ``sim`` model (already stretched) goes to
-``pose @ [q, 1]``. ``matrix()`` is both in one affine.
-
-``room`` (absent without run_room.py) is the room stage's layout (``io.room``) and
-what assembly built from it: Infinigen's walls, floor and ceiling from ``seed``, and
-``sim``, the room as static slabs ``wall_thickness`` thick.
+``pose @ [q, 1]``. ``room`` (absent without run_room.py) is ``io.room``'s layout plus
+how assembly built it.
 """
 
 from __future__ import annotations

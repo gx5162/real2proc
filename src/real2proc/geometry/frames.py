@@ -1,9 +1,6 @@
-"""Video -> keyframes (OpenCV). Keyframes are RGB uint8 arrays; frame ids are indices
-into the decoded video. Frames come out the way the video is shown (its rotation tag is
-applied). Videos are filmed in landscape (README, "Filming").
-
-Selection is uniform in time for now. Motion-based selection (subsample by camera
-motion, drop blurry frames) is a planned improvement.
+"""Video -> keyframes (OpenCV), uniformly spaced in time. Keyframes are RGB uint8 arrays;
+frame ids are indices into the decoded video. Frames come out the way the video is shown
+(its rotation tag is applied). Videos are filmed in landscape (README, "Filming").
 """
 
 from __future__ import annotations
@@ -92,8 +89,7 @@ def _open(video):
     cap = cv2.VideoCapture(str(video))
     if not cap.isOpened():
         raise FileNotFoundError(f"cannot open video {video}")
-    # apply the rotation tag (some OpenCV builds leave this off): a phone filming in
-    # landscape the other way round tags the video 180 degrees; decoded upside down,
-    # image-down is not world-down and the gravity guess and floor tests fail
+    # apply the rotation tag (some OpenCV builds leave it off): an upside-down frame
+    # breaks the gravity guess and floor tests
     cap.set(cv2.CAP_PROP_ORIENTATION_AUTO, 1)
     return cap

@@ -1,13 +1,8 @@
 """VGGT wrapper: keyframes -> Geometry (cameras + depth).
 
-Needs the ``vggt`` package (third_party/vggt, ``pip install -e``) and the VGGT-1B
-checkpoint (README, "Model checkpoints"). Written against facebookresearch/vggt at
-a288dd0. Only the camera and depth heads are built; the point-map and tracking heads
-are skipped (point maps come from depth + cameras, tracking from SAM 3).
-
-The model sees resized and center-cropped frames, so ``predict`` also returns those
-exact frames as uint8. They are the keyframes to save: intrinsics and depth are only
-valid at that size.
+Needs third_party/vggt (facebookresearch/vggt at a288dd0) and the VGGT-1B checkpoint.
+Only the camera and depth heads are built. ``predict`` also returns the resized and
+center-cropped frames the model saw: intrinsics and depth are only valid at that size.
 """
 
 from __future__ import annotations

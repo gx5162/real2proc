@@ -1,11 +1,7 @@
 """Infinigen static asset factories adapted for real2proc generators.
 
-Most static generators use Infinigen's factory classes unchanged (``autoschema.
-STATIC_GENERATORS``). The ones here differ:
-
-- ``BedFactory``: Infinigen's bed frame + mattress, without bedding. Infinigen's
-  ``BedFactory`` also drapes a sheet and a cover with a cloth simulation and scatters
-  pillows and towels: slow, and the draped shape is not a function of parameters.
+- ``BedFactory``: frame + mattress without bedding. Infinigen's version drapes a sheet
+  with a cloth simulation: slow, and the shape is not a function of parameters.
 """
 
 from __future__ import annotations

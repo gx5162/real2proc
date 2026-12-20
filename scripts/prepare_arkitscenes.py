@@ -3,19 +3,14 @@
     python scripts/prepare_arkitscenes.py data/arkitscenes/raw -o data/arkitscenes/scenes
     python scripts/prepare_arkitscenes.py data/arkitscenes/raw --video-id 42898849
 
-Input: Apple's download_data.py output (github.com/apple/ARKitScenes, see training.md),
-with the raw assets ``mov annotation lowres_wide.traj`` (``mesh`` is optional) and
-``metadata.csv``. Per video it writes ``<out>/<video_id>/``:
+Input: Apple's download_data.py output (raw assets ``mov annotation lowres_wide.traj`` and
+``metadata.csv``; see training.md). Per video it writes ``<out>/<video_id>/``:
 
-    video.mp4   upright (rotated by metadata.csv's sky_direction: the raw frames are in
-                sensor orientation, and only some files carry a rotation tag), the long
-                side resized to --long-side, every n-th frame for --fps
-    gt.json     video_id, fps, start (ARKit time of the first frame: the trajectory's
-                first timestamp; eval searches the exact offset), boxes (obbAligned,
+    video.mp4   upright (rotated by metadata.csv's sky_direction: raw frames are in sensor
+                orientation), resized to --long-side, subsampled to --fps
+    gt.json     video_id, fps, start (ARKit time of the first frame), boxes (obbAligned,
                 metres, z up), sky_direction
     traj.txt    the ARKit camera path (copy of lowres_wide.traj)
-
-Then run the pipeline on video.mp4 (scripts/run_pipeline.py) and evaluate.
 """
 
 import argparse

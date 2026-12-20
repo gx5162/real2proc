@@ -1,42 +1,21 @@
-"""The room around the scan: a box with four walls, a floor and a ceiling, with its empty
-corners cut out (numpy + scipy + shapely).
+"""The room around the scan: a box with four walls, floor and ceiling, with its empty
+corners cut out (numpy + scipy + shapely). Upright frame: metres, +z up, floor at z = 0.
 
-Everything is in the upright frame (metres, +z up, floor at z = 0,
-``geometry.scale.upright_transform``):
-
-1. **Points.** The scan's confident points, minus every stage B object (furniture
-   fronts look like walls). What is left is mostly floor, walls and ceiling.
-2. **Planes.** Sequential RANSAC (``geometry.planes``). Near-vertical planes are wall
-   candidates; scans warp, so walls may lean up to ``max_wall_tilt``.
-3. **Yaw.** Rooms are rectangular: the room's axes are the weighted mean wall direction
-   modulo 90 degrees. With no walls, the axes of the smallest rectangle around the
-   points.
-4. **Walls.** Each wall candidate within ``snap_tol`` of an axis lies on one side of the
-   cameras. On each side the outermost one is the wall (inner ones are furniture the
-   masks missed). A side with none was not seen: its wall is put just past everything
-   seen there and the cameras.
-5. **Height.** A horizontal plane above the cameras is the ceiling; else
-   ``default_height``, raised to clear the cameras and to reach the highest points.
-6. **Notches.** A box around a scan that turns a corner (an L-shaped room, a hallway
-   off one side) is mostly empty floor the video never saw. Everything seen (the
-   points, the objects and the camera path) is marked on a grid, grown by
-   ``notch_margin`` (and the camera path by ``camera_clearance``); at each corner of the
-   box the largest empty rectangle from that corner is cut out when both its sides are
-   at least ``min_notch``. Larger first; one is kept only while the room stays one
-   piece, nowhere narrower than ``min_width``. The cuts' walls are not seen: like the
-   box's unseen walls, they close the room just past what was seen.
-7. **Type.** Infinigen's room type (it picks materials and fixtures) from the stage B
-   objects: a fridge or oven makes a kitchen.
+RANSAC planes on the scan minus stage B objects (furniture fronts look like walls) give
+wall candidates; the room yaw is their mean direction modulo 90 degrees, and on each side
+the outermost one is the wall. Unseen walls go just past everything seen. Notches are the
+largest empty corner rectangles of an occupancy grid, kept while the room stays one piece.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field
 
 import numpy as np
 
 from real2proc.geometry.planes import Plane, extract_planes
 from real2proc.io.room import CORNERS, ROOM_TYPES, SIDES, Notch, Room, Wall
+from real2proc.utils import strict_from_dict
 
 
 @dataclass
@@ -67,10 +46,8 @@ class Config:
     default_height: float = 2.6
     ceiling_clearance: float = 0.3
     height_percentile: float = 99.0
-    # notches (empty corners cut from the box): a grid of notch_cell metres, a cell seen
-    # with at least notch_min_points points in it; a notch is notch_margin clear of
-    # everything seen, at least min_notch on both sides, and leaves the room nowhere
-    # narrower than min_width
+    # notches (empty corners cut from the box): grid of notch_cell metres; a notch is
+    # notch_margin clear of everything seen, at least min_notch a side, room >= min_width
     notches: bool = True
     notch_cell: float = 0.1
     notch_min_points: int = 2
@@ -85,11 +62,7 @@ class Config:
 
     @classmethod
     def from_dict(cls, d: dict) -> Config:
-        names = {f.name for f in fields(cls)}
-        unknown = set(d) - names
-        if unknown:
-            raise ValueError(f"unknown room settings: {sorted(unknown)}")
-        return cls(**d)
+        return strict_from_dict(cls, d, "room")
 
 
 def _yaw_of(n: np.ndarray) -> float:

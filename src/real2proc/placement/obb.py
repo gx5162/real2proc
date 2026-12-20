@@ -1,16 +1,9 @@
 """Upright oriented bounding box of an object's points (stage D, first guess).
 
-Works in the upright frame of ``geometry.scale.upright_transform``: metres, +z up, floor
-at z = 0. The box may only turn about z (furniture stands upright), so it is found
-from above: the yaw whose rectangle around the points (robust percentiles, not the
-extreme points) has the smallest area.
-
-    box = fit_box(points_upright)
-    box.center, box.yaw, box.size, box.on_floor
-
-The yaw is only known up to a quarter turn (a rectangle looks the same turned by 90
-degrees) and the box only covers what the cameras saw: a cabinet seen from the front
-gets a shallow box. ICP against the asset mesh (``placement.icp``) settles both.
+Upright frame of ``geometry.scale.upright_transform``: metres, +z up, floor at z = 0. The
+box only turns about z; its yaw minimises the area of a robust-percentile rectangle seen
+from above. The yaw is known only up to a quarter turn and the box covers only what was
+seen; ICP against the asset mesh (``placement.icp``) settles both.
 """
 
 from __future__ import annotations
@@ -18,6 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+
+from real2proc.utils import rot_z
 
 
 @dataclass
@@ -34,8 +29,7 @@ class Box:
 
     def axes(self) -> np.ndarray:
         """(3, 3) rows: the box's x, y and z axes in the upright frame."""
-        c, s = np.cos(self.yaw), np.sin(self.yaw)
-        return np.array([[c, s, 0.0], [-s, c, 0.0], [0.0, 0.0, 1.0]])
+        return rot_z(self.yaw).T
 
     def to_dict(self) -> dict:
         return {
@@ -97,9 +91,8 @@ def fit_box(
     _, (u0, u1), (v0, v1) = _extent(xy, yaw, lo, hi)
 
     z0, z1 = np.percentile(pts[:, 2], [lo, hi])
-    # on the floor: reaches down to it (or a little through it: depth noise, a warped
-    # scan) and rises above it; an object wholly below the floor is a reconstruction
-    # error, so it keeps its own extent
+    # on the floor: reaches down to it (or a little through: depth noise) and rises above;
+    # an object wholly below the floor is a reconstruction error and keeps its extent
     on_floor = bool(floor_known and z0 <= floor_tol and z1 > floor_tol)
     if on_floor:
         z0 = 0.0

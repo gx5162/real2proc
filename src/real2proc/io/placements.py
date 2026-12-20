@@ -16,13 +16,9 @@
       "skipped": {"3": "no asset (run run_inverse.py --export)"}
     }
 
-The upright frame is metres, +z up, floor at z = 0 (``geometry.scale.upright_transform``).
-An asset point q (its URDF frame, every joint at 0) goes to ``matrix @ [q, 1]`` there,
-and to ``inv(upright) @ matrix @ [q, 1]`` in geometry.npz's world frame. ``matrix`` is
-``R_z(yaw) @ diag(scale)`` plus a translation: ``scale`` is how much the predicted asset
-had to be stretched along its own axes to fit the points (1 = stage C's size was
-right). ``box`` is the first guess from the points alone (``placement.obb``); ``score``,
-``inliers`` and ``rms`` are in metres / fractions (``placement.icp``).
+The upright frame is metres, +z up, floor at z = 0. An asset point q (URDF frame, joints
+at 0) goes to ``matrix @ [q, 1]`` = ``R_z(yaw) @ diag(scale)`` plus translation; ``scale``
+is the stretch along the asset's own axes needed to fit the points (1 = stage C was right).
 """
 
 from __future__ import annotations

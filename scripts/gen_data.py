@@ -1,23 +1,16 @@
 """Generate inverse-model train / test data in DI-PCG's dataset layout
-(synth.objects.datagen): renders n samples of one generator (one folder per object with
-params.txt, sample.json and 24 RGBA + depth PNGs), then rebuilds the index (list files,
-params_dict.txt, generators.json) from everything rendered so far.
+(synth.objects.datagen): renders n samples of one generator (per object: params.txt,
+sample.json, 24 RGBA + depth PNGs), then rebuilds the index (list files, params_dict.txt,
+generators.json) from everything rendered so far.
 
     python scripts/gen_data.py cabinet --seed 7 -n 100
     python scripts/gen_data.py cabinet --seed 8 -n 10 --split test
     python scripts/gen_data.py --index-only -o data/synth/objects
 
-Writes <out>/<generator>/<seed>_<i>/ and appends finished samples to
-<out>/<generator>/manifests/<split>_<seed>.txt. Every run needs its own seed; a reused
-seed is an error. For more data, run more seeds. Runs in parallel should pass
---no-index and rebuild it once at the end (--index-only), so they don't race on the
-list files; scripts/slurm/gen_data.sh does this in one command. Locally e.g.
-
-    seq 1 6 | xargs -P 6 -I{} python scripts/gen_data.py cabinet --seed {} -n 100 --no-index
-    python scripts/gen_data.py --index-only
-
-Single failed samples (a param outside the schema bounds, a crashed build) are reported
-and skipped. Exits non-zero if no sample succeeded.
+Every run needs its own seed (a reused seed is an error). Parallel runs should pass
+--no-index and rebuild the index once at the end (--index-only), so they don't race on the
+list files; scripts/slurm/gen_data.sh does this. Failed samples are reported and skipped;
+exits non-zero if none succeeded.
 """
 
 import argparse

@@ -52,11 +52,10 @@ sam3:
 # runs on each keyframe alone; the mask graph joins masks of one object; then each
 # scene voxel goes to the object whose masks cover it in most views that see it.
 aggregate:
-  # mask graph settings (instances.maskgraph.GraphConfig; defaults for those left out).
-  # Two masks are one object when this share of the views that see both put them in
-  # one mask: masks of one generator need a majority (SAM 3 masks a bed whole in some
-  # views, its frame and mattress apart in others), of different ones nearly all (a
-  # dresser beside a wardrobe is masked as one unit in most views)
+  # mask graph (instances.maskgraph.GraphConfig): two masks are one object when this share
+  # of the views seeing both put them in one mask. Same generator: a majority (SAM 3 splits
+  # a bed's frame and mattress in some views); different: nearly all (a dresser beside a
+  # wardrobe is often masked as one unit)
   graph:
     consensus: 0.9
     consensus_same_kind: 0.5
@@ -73,9 +72,5 @@ aggregate:
   crop_min_angle: 15
   crop_size: 256
   crop_margin: 0.1  # fraction of the box size added on each side
-  # crops of the whole object: parts hidden behind something or past the image edge are
-  # painted from the object's 3D points (instances.complete); off: SAM 3's mask only
-  complete: false
-  completion: {}  # instances.complete.CompleteConfig; defaults if empty
   # scene points: keep this fraction of the scene's pixels by depth confidence
   conf_keep: 0.7

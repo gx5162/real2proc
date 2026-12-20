@@ -13,15 +13,14 @@
 #
 # Run directly, the script submits an array (one GPU task per video: prepare, pipeline,
 # evaluate) and a summary job after it. A task skips steps whose output exists, so a
-# resubmission continues where a task stopped; to redo a scene, delete its folders.
+# resubmission continues; to redo a scene, delete its folders.
 # Budget per video (2-5 min long): prepare ~2 min, pipeline ~20-30 min on an A100.
-# Needs, besides the training setup: pip install -e ".[instances]" and -e third_party/vggt
-# in the env, and the VGGT and SAM 3 checkpoints in data/checkpoints (training.md).
+# Needs pip install -e ".[instances]" and -e third_party/vggt in the env, and the VGGT and
+# SAM 3 checkpoints in data/checkpoints (training.md).
 #
 # Environment (same as gen_data.sh): CONDA_MODULE, CONDA_ENV, GPU_TYPE, ACCOUNT.
-# NUM_KEYFRAMES (optional): stage A keyframes (configs/geometry.yaml otherwise). VGGT's
-# memory grows with it: about 21 GB at 100 and 41 GB at 200, so past ~100 ask for an
-# 80 GB GPU, and for more time (SAM 3 and MoGe run per keyframe).
+# NUM_KEYFRAMES (optional): stage A keyframes. VGGT's memory grows with it (~21 GB at 100,
+# ~41 GB at 200): past ~100 ask for an 80 GB GPU and more time.
 #SBATCH --job-name=r2p_arkit
 #SBATCH --gres=gpu:1
 #SBATCH --time=02:00:00

@@ -1,28 +1,18 @@
 """Metric scale from a single-image metric depth model (MoGe-2), compared with VGGT.
 
-MoGe-2 predicts depth in metres from one image, having learned the size of things from
-many images. VGGT's depth is in arbitrary units but consistent across keyframes. Per
-keyframe, the median over pixels of their ratio is one guess of metres per VGGT unit:
-
-    s_t = median over pixels of D_moge(t) / D_vggt(t)
-
-and the median over keyframes is the scene's. MoGe-2 is given VGGT's focal length for
-each keyframe: a single-image model's depth scales with the focal length it assumes,
-and its own guess is several percent off. Only pixels VGGT is confident about
-(``conf_keep``) and that MoGe-2 puts within ``min_depth``..``max_depth`` count.
-
-    ratios = frame_ratios(geom.depth, geom.depth_conf, moge_depth, cfg)
-
-On three ARKitScenes scans this was within 1-6% of the true scale (the size priors of
-camera height and ceiling height: 5-10%). The weights (microsoft/moge-2-vitl-normal)
-are CC BY-NC-SA 4.0: non-commercial use only.
+Per keyframe, s_t = median over confident pixels of D_moge(t) / D_vggt(t) is one guess of
+metres per VGGT unit; the median over keyframes is the scene's. MoGe-2 is given VGGT's
+focal length, since a single-image model's depth scales with the focal length it assumes.
+The weights (microsoft/moge-2-vitl-normal) are CC BY-NC-SA 4.0: non-commercial use only.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 
 import numpy as np
+
+from real2proc.utils import strict_from_dict
 
 MODEL = "microsoft/moge-2-vitl-normal"
 
@@ -42,11 +32,7 @@ class Config:
 
     @classmethod
     def from_dict(cls, d: dict) -> Config:
-        names = {f.name for f in fields(cls)}
-        unknown = set(d) - names
-        if unknown:
-            raise ValueError(f"unknown metric_depth settings: {sorted(unknown)}")
-        return cls(**d)
+        return strict_from_dict(cls, d, "metric_depth")
 
 
 def predict(images, intrinsics: np.ndarray, cfg: Config) -> np.ndarray:

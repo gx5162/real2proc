@@ -1,35 +1,22 @@
 """3D instances from SAM 3's per-keyframe detections (numpy only).
 
-SAM 3 runs on every keyframe on its own (``sam3.Sam3Detector``): no tracking, so no
-track ids to repair. Which detections are one object, and which points belong to it,
-is decided in 3D:
-
-1. **Masks -> objects.** The mask graph (``instances.maskgraph.cluster``) with every
-   detection its own node: two masks are one object if the other views that see both
-   put them in one mask.
-2. **Scene voxels.** The confident depth of every keyframe, fused into voxels of
-   ``voxel`` x the scene's median depth (~2 cm in a room).
-3. **Ownership.** Every keyframe that sees a voxel (it projects into the image, with
-   depth agreeing to ``depth_tol``: not hidden, not out of view) votes for the object
-   whose mask covers it there (the smallest, when masks are nested: a box on a
-   dresser), or for none. A voxel belongs to the object with at least ``majority`` of
-   its views and at least ``min_votes`` of them; otherwise to no object (wall, floor,
-   or views disagree). An object is the points of its voxels; one left with fewer than
-   ``min_voxels`` (every view puts its points in other objects) is dropped.
-4. **Views.** Per keyframe, the share of the object's voxels visible there. Crops come
-   from keyframes with a mask of the object, the most visible and largest first, each
-   ``crop_min_angle`` from the others; a keyframe whose mask covers less than
-   ``mask_agree`` of the visible voxels is skipped (a partial or wrong mask).
+Confident depth of every keyframe is fused into voxels (``voxel`` x median depth, ~2 cm in
+a room). Every keyframe that sees a voxel (projects inside, depth agrees to ``depth_tol``)
+votes for the object whose mask covers it there (the smallest, when masks are nested).
+A voxel belongs to the object with at least ``majority`` and ``min_votes`` of its views;
+objects left with fewer than ``min_voxels`` are dropped. Crops skip keyframes whose mask
+covers less than ``mask_agree`` of the object's visible voxels (partial or wrong mask).
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 
 import numpy as np
 
 from real2proc.geometry.unproject import unproject_depth
 from real2proc.io.geometry import Geometry
+from real2proc.utils import strict_from_dict
 
 
 @dataclass
@@ -49,11 +36,7 @@ class LiftConfig:
 
     @classmethod
     def from_dict(cls, d: dict) -> LiftConfig:
-        names = {f.name for f in fields(cls)}
-        unknown = set(d) - names
-        if unknown:
-            raise ValueError(f"unknown lift settings: {sorted(unknown)}")
-        return cls(**d)
+        return strict_from_dict(cls, d, "lift")
 
 
 def _project(centers, geom: Geometry, k: int, tol: float):

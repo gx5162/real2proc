@@ -1,32 +1,20 @@
-"""What every placed object stands on: the floor, or the top of a piece of furniture
-(numpy + shapely).
+"""What every placed object stands on: the floor or a furniture top (numpy + shapely).
 
-Everything is in the upright frame (metres, +z up, floor at z = 0). Scans rarely see
-the bottom of anything, so the lowest point seen is not where an object stands:
-
-- **Furniture** (every generator not in ``small_generators``) stands on the floor:
-  its box reaches down to z = 0 before the asset is fitted (``rest_on``), so its
-  height, and with it its size, is measured from the floor to its top.
-- **Small items** (boxes, lamps, bins, microwaves...) stand on the floor or on a
-  surface: the flat top of a placed piece of furniture in ``support_generators`` (a
-  desk, a cabinet, a shelf, another box: ``surface``). An item takes the surface under
-  it (at least ``min_overlap`` of its footprint) whose height is closest to its
-  lowest seen point, from ``below`` metres under it to ``above`` over it (an item may
-  have sunk in); with none, the floor. Its box then reaches down to that surface.
-  After fitting, it slides onto the surface until all of it is on it
-  (``slide_onto``; one of about the surface's size is centred on it, so boxes of one
-  size stack); one larger goes on the floor. A small item's box reaches down at most
-  ``max_extend``; further down (on the floor, under a high shelf) it keeps its own
-  height.
+Upright frame (metres, +z up, floor at z = 0). Scans rarely see the bottom of anything,
+so furniture's box is extended down to the floor before fitting. Small items
+(``small_generators``) stand on the floor or on the top of a placed support whose height
+is closest to their lowest seen point; their box reaches down to it (at most
+``max_extend``), and after fitting they slide wholly onto it (``slide_onto``).
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
 from real2proc.placement.obb import Box
+from real2proc.utils import strict_from_dict
 
 SMALL = ["box", "lamp", "trash", "microwave", "toaster", "pepper_grinder", "soap_dispenser",
          "plier", "faucet", "stovetop"]  # fmt: skip
@@ -57,11 +45,7 @@ class Config:
 
     @classmethod
     def from_dict(cls, d: dict) -> Config:
-        names = {f.name for f in fields(cls)}
-        unknown = set(d) - names
-        if unknown:
-            raise ValueError(f"unknown support settings: {sorted(unknown)}")
-        return cls(**d)
+        return strict_from_dict(cls, d, "support")
 
 
 @dataclass

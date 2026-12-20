@@ -1,10 +1,9 @@
 """Training / eval data generator for the inverse model (C1), written in DI-PCG's
 dataset layout (one folder per object, one PNG per view, list files per split).
 
-One sample = one generator asset under Infinigen's own prior, rendered from 24 views
-with randomized cameras and lighting (Cycles on the GPU, or EEVEE; transparent
-background). One ``generate_samples`` call (one Slurm array task) renders n samples of
-one generator for one split; ``build_index`` then writes the list files:
+One sample = one asset from Infinigen's prior, rendered from 24 random views with
+random lighting. One ``generate_samples`` call (one Slurm array task) renders n samples
+of one generator; ``build_index`` then writes the list files:
 
     <out>/
       generators.json                  fixed generator order for a shared model: id,
@@ -26,21 +25,10 @@ one generator for one split; ``build_index`` then writes the list files:
     build_index("data/synth/objects")
     s = read_sample("data/synth/objects/drawer/7_000")
 
-Like DI-PCG, the split is by object and the list files are what a Dataset reads
-(``id = line.split("/")[0]``). ``read_sample`` refuses a sample whose encoding
-fingerprint differs from the current schema / layout; re-encode from params.txt then.
-A sample takes about 0.9 MB (24 views at 256 px, 49 files).
-
-Params come from a native build (``autoschema.record_build``), so each sample costs one
-build. Geometry is a pure function of ``params``; ``seed`` drives material shader
-internals, so ``Generator.build(params, seed)`` reproduces the asset. Joints are at
-rest. With Cycles, glass is see-through in alpha (it still has depth).
-
-Asset frame: Z up, the object's front faces +X (azimuth 0). Cycles (default, OptiX /
-CUDA, denoised) takes ~0.15 s per 256 px view on an RTX 5080.
-
-Needs bpy + Infinigen and an NVIDIA GPU (real2proc env). ``sample_cameras``,
-``read_sample`` and ``build_index`` don't.
+The split is by object, as in DI-PCG. ``Generator.build(params, seed)`` reproduces a
+sample; joints are at rest. Asset frame: Z up, front faces +X (azimuth 0).
+Needs bpy + Infinigen and an NVIDIA GPU, except ``sample_cameras``, ``read_sample`` and
+``build_index``.
 """
 
 from __future__ import annotations
@@ -77,7 +65,6 @@ class RenderConfig:
     target_jitter: float = 0.1  # look-at offset, std in units of the bounding radius
     roll_deg: float = 5.0  # std
     n_lights: tuple[int, int] = (1, 3)
-    eevee_raytracing: bool = False  # EEVEE screen-space reflections (slower)
 
 
 # ------------------------------------------------------------------ cameras (no bpy)
@@ -172,8 +159,7 @@ def _setup_cycles(sc, samples: int) -> str:
     sc.cycles.use_adaptive_sampling = True
     sc.cycles.use_denoising = True
     sc.cycles.denoiser = "OPTIX" if kind == "OPTIX" else "OPENIMAGEDENOISE"
-    # glass shows the (transparent) background instead of the world colour, so a
-    # composited background is seen through windows / oven doors
+    # glass shows the transparent background, so a composited one is seen through it
     sc.cycles.film_transparent_glass = True
     return f"{kind} {gpus[0].name}"
 
@@ -220,7 +206,7 @@ class Stage:
         else:
             self.device = "GPU (EEVEE)"
             sc.eevee.taa_render_samples = cfg.samples
-            sc.eevee.use_raytracing = cfg.eevee_raytracing
+            sc.eevee.use_raytracing = False
         sc.frame_set(1)
         bpy.context.view_layer.use_pass_z = True
 
@@ -485,13 +471,9 @@ def generate_samples(
     cfg: RenderConfig = RenderConfig(),
     stage: Stage | None = None,
 ) -> dict:
-    """Render ``n`` samples of ``name`` from task seed ``seed`` into
-    ``<out_root>/<name>/<seed>_<i>/`` and list them in the task's manifest (appended
-    after each sample, so a crashed task keeps what it finished). Raises if ``seed``
-    was already used for ``name``.
-
-    A sample that fails is skipped (its error is returned).
-    Returns {"manifest", "done": [ids], "failed": {index: error}}.
+    """Render ``n`` samples of ``name`` into ``<out_root>/<name>/<seed>_<i>/``, appending
+    each to the task's manifest so a crashed task keeps what it finished. Failed samples
+    are skipped. Returns {"manifest", "done": [ids], "failed": {index: error}}.
     """
     from real2proc.inverse.encoding import ParamEncoding
     from real2proc.procgen.schema import SCHEMAS
@@ -548,12 +530,9 @@ def _json_default(o):
 
 
 def build_index(out_root) -> dict:
-    """Write the list files and params_dict.txt of every generator folder from its task
-    manifests, and generators.json at the root. Safe to re-run (e.g. after more tasks).
-
-    generators.json covers every known generator in a fixed order (existing order kept,
-    new generators appended), so a shared model's generator ids and slot offsets stay
-    valid as data is added. Returns its contents."""
+    """Write each generator's list files and params_dict.txt from its manifests, and
+    generators.json (existing order kept, new generators appended, so model ids stay
+    valid). Safe to re-run; returns the generators.json contents."""
     from real2proc.inverse.encoding import ParamEncoding
     from real2proc.procgen.schema import SCHEMAS
 
@@ -600,10 +579,8 @@ def read_sample(sample_dir, check_encoding: bool = True) -> dict:
     """One sample folder: ``rgba`` [V, H, W, 4] uint8, ``depth`` [V, H, W] float32
     metres (0 = background), ``mask`` (depth > 0), ``K`` [V, 3, 3], ``c2w`` [V, 4, 4]
     (OpenCV axes), ``bbox`` [2, 3], ``x`` / ``x_mask`` [D] float32, ``params`` and the
-    rest of sample.json.
-
-    With ``check_encoding``, raises if x was encoded with a different schema / layout
-    than the current one (re-encode it from params)."""
+    rest of sample.json. With ``check_encoding``, raises if x was encoded with another
+    schema / layout."""
     from PIL import Image
 
     d = Path(sample_dir)

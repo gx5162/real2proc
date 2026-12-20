@@ -4,23 +4,17 @@
     pts_b = sample_surface(verts_b, tris_b, 10_000, rng)
     shape_metrics(pts_a, pts_b, rng)   # pred, ground truth
 
-DI-PCG does not state its point counts, normalization or F-Score threshold; ours:
-
-- points: 10k area-weighted surface samples per mesh; EMD on a random 2048 of them
-  (exact one-to-one matching, ``scipy.optimize.linear_sum_assignment``).
-- normalization: ``"shape"`` scales each mesh on its own to a unit cube (largest bbox
-  side 1, bbox centred at the origin), so only the shape counts; ``"size"`` centres
-  each on its own bbox but scales both by the ground truth's, so wrong dimensions count
-  too.
-- CD: mean distance from each point to the nearest point of the other set, averaged
-  over both directions (Euclidean, not squared). EMD: mean distance of the matched pairs.
-- F-Score at threshold t: harmonic mean of precision (share of predicted points within
-  t of the ground truth) and recall (the reverse).
+DI-PCG does not state these settings; ours: 10k area-weighted surface samples, EMD on a
+random 2048 (exact matching). ``"shape"`` normalization scales each mesh to a unit
+cube on its own; ``"size"`` scales both by the ground truth's bbox, so wrong dimensions
+count. CD is Euclidean (not squared), averaged over both directions.
 """
 
 from __future__ import annotations
 
 import numpy as np
+
+from real2proc.utils import chamfer, nearest
 
 NUM_POINTS = 10_000
 EMD_POINTS = 2048
@@ -53,17 +47,6 @@ def normalize(pred, gt, mode: str = "shape"):
     if mode == "size":
         sp = sg
     return (pred - cp) / sp, (gt - cg) / sg
-
-
-def nearest(a, b) -> np.ndarray:
-    """Distance from each point of ``a`` to its nearest point of ``b``."""
-    from scipy.spatial import cKDTree
-
-    return cKDTree(b).query(a, k=1)[0]
-
-
-def chamfer(a, b) -> float:
-    return float((nearest(a, b).mean() + nearest(b, a).mean()) / 2)
 
 
 def f_score(a, b, t: float) -> float:

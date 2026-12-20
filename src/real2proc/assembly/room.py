@@ -5,14 +5,9 @@
     build_blend(room, seed, t)       # Infinigen walls, floor, ceiling, skirting (bpy)
     opening_matrix(room, o, b, t)    # where a door / window asset goes in its opening
 
-Openings (doors and windows, ``room.openings``) are holes in the walls everywhere:
-cut through Infinigen's walls, left out of the quads and the slabs.
-
-Everything is in the scene frame (metres, +z up, floor at z = 0); the room's inside is
-its outline (``room.outline()``: the box ``room.lo``..``room.hi`` minus its notches) in
-its own frame (``room.pose()``) and 0..``room.height`` in z. Every wall of the outline
-(``room.edges()``) is a wall here: ``wall_<side>`` for the box's, ``wall_notch<i>_<side>``
-for a notch's.
+Openings (doors and windows) are holes in the walls in every output. Everything is in
+the scene frame (metres, +z up, floor at z = 0); the room's inside is ``room.outline()``
+in its own frame (``room.pose()``) and 0..``room.height`` in z.
 """
 
 from __future__ import annotations
@@ -231,14 +226,10 @@ def write_urdf(room: Room, path: str | Path, thickness: float) -> Path:
 
 
 def build_blend(room: Room, seed: int, thickness: float, skirting: bool = True) -> list:
-    """Infinigen's walls, floor and ceiling for the room (``PredefinedFloorPlanSolver``)
-    with the materials room.json picked from the video, or else those
-    ``generate_indoors`` gives a room of this type, with skirting
-    boards along the floor and the ceiling, placed in the scene frame. Returns the new
-    top-level objects. The walls are solid: their outside and the sides of every
-    opening (Infinigen's exterior) have the wall's material. The ceiling, its skirting
-    and the roof are hidden in the viewport, so the room can be seen into from above
-    there; they still render."""
+    """Infinigen's walls, floor, ceiling and skirting for the room, with room.json's
+    materials (else Infinigen's pick), in the scene frame; returns the new top-level
+    objects. Ceiling and roof are hidden in the viewport (seen into from above) but
+    still render."""
     import bmesh
     import bpy
     from infinigen.assets.objects.wall_decorations.skirting_board import make_skirting_board
@@ -358,10 +349,9 @@ def _split_roof(o):
 
 
 def _cut(objects: list, holes: list, keep_height: bool = False):
-    """Boolean-subtract every hole object from every mesh object, in place. With
-    ``keep_height``, faces reaching above or below the object's own height range are
-    deleted after: on a thin open strip like a skirting board the boolean can leave
-    the hole's sides behind, a box filling the doorway."""
+    """Boolean-subtract every hole from every mesh object, in place. ``keep_height``
+    deletes faces outside the object's height range: on a thin strip (skirting) the
+    boolean can leave the hole's sides behind, filling the doorway."""
     import bmesh
     import bpy
 

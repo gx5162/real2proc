@@ -4,22 +4,11 @@
     export_glb(scene_dir, scene)                # scene.glb, textured, for any viewer
     build_blend(scene_dir, scene)               # scene.blend: live Infinigen assets (bpy)
 
-Everything is in the upright frame: metres, +z up, floor at z = 0.
-
-- ``sim/<id>/``: each object's exported URDF (``run_inverse.py --export``) with stage
-  D's stretch built in (``assembly.stretch``); its pose in the room is in scene.json.
-- ``scene.glb``: those stretched meshes with their baked textures, posed, plus a floor;
-  glTF is +y up, so the scene is turned from +z up on export.
-- ``scene.blend``: every asset rebuilt from its params by Infinigen (procedural
-  materials, editable), named ``obj_<id>_<generator>``, with a floor and a sun. Joints
-  are set to 0 (closed), the state the URDF is exported and placed in.
-
-With room.json (run_room.py), the room replaces the plain floor: Infinigen's walls,
-floor and ceiling in scene.blend, inward-facing quads in scene.glb and static slabs in
-``sim/room.urdf`` (``assembly.room``). Its doors and windows are holes in the walls,
-filled with the stage C asset of that object, stretched to the opening (its stage D
-placement is not used). A door or window that is in no wall is left out: a room door
-standing loose in the room is never right (room.json says why it is in no wall).
+Everything is in the upright frame: metres, +z up, floor at z = 0 (glTF output is
+turned to +y up). ``sim/<id>/`` holds each object's URDF with stage D's stretch built
+in; scene.blend rebuilds every asset from its params with joints at 0 (closed).
+With room.json, the room replaces the plain floor (``assembly.room``); doors and
+windows fill their wall openings, and one that is in no wall is left out.
 """
 
 from __future__ import annotations
@@ -203,9 +192,8 @@ def build_blend(scene_dir: str | Path, scene: Scene, floor_margin: float = 1.0, 
         try:
             with FixedSeed(o.seed):
                 obj = build_asset(o.generator, o.params, seed=o.seed)
-                # every joint to 0 (doors, lids and drawers closed), as in the exported
-                # URDF that stage D fitted; the asset stays live and articulable. Static
-                # furniture is a plain mesh with no joints: nothing to compile
+                # joints to 0 (closed), as in the URDF stage D fitted; static assets
+                # have no joints to compile
                 if not get_generator(o.generator).static:
                     kinematic_compiler.compile(obj)
         except Exception as e:  # noqa: BLE001 -- one failed build must not lose the others

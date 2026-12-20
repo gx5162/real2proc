@@ -1,39 +1,20 @@
 """Keep placed assets inside the room's walls (numpy only).
 
-Runs after every asset is fitted (``placement.icp``), with the room from run_room.py
-(``io.room``). Everything is in the upright frame; the room's own axes are its frame
-turned by ``room.yaw``. Per object, in this order:
-
-1. **Grow guessed walls.** A wall the scan never saw was put just past everything
-   seen (``room.layout``), so it is weak evidence: if an object's own points lie
-   beyond it, the room is too small and that wall moves out to them (plus
-   ``grow_margin``). Observed walls never move. A notch (an empty corner cut from the
-   room, ``io.room``) is a guess too: with ``notch_min_points`` of the objects' points
-   in it, it shrinks to clear them (on the side that keeps it larger), or goes.
-2. **Square to the walls** (``snap_yaw_deg``): furniture stands square to the walls,
-   so a yaw within that many degrees of the room's axes is snapped to them, turning
-   the asset about its footprint's centre.
-3. **Push inside.** Where the asset's footprint (its mesh at the fitted pose) sticks
-   out past a wall's inside face, it slides straight back in, by the overhang plus
-   ``clearance``. Yaw, size and height stay. An asset longer than the room along an
-   axis cannot fit: it is flagged and left where it is. An asset reaching into a
-   notch then slides out of it, the shorter way.
-4. **Back against the wall** (``back_to_wall``): wall furniture (``back_generators``:
-   shelves, cabinets, desks, beds..., not chairs or tables) at least ``back_min_size``
-   across, square to an observed wall, beside it and within that distance of it,
-   slides until it touches. Scans often see only the front of a
-   desk or a cabinet, so its depth, and with it its back, is a guess.
-
+Runs after ICP, upright frame; the room's axes are turned by ``room.yaw``. Per object:
+grow guessed (unobserved) walls and shrink notches to clear its points; snap its yaw to
+the room axes; push its footprint back inside (too-long assets are only flagged); slide
+wall furniture back against a nearby observed wall, since scans often see only its front.
 Doors and windows in openings are skipped: assembly puts those in the wall.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field
 
 import numpy as np
 
 from real2proc.io.room import Room
+from real2proc.utils import rot_z, strict_from_dict, yaw_of
 
 
 @dataclass
@@ -61,11 +42,7 @@ class Config:
 
     @classmethod
     def from_dict(cls, d: dict) -> Config:
-        names = {f.name for f in fields(cls)}
-        unknown = set(d) - names
-        if unknown:
-            raise ValueError(f"unknown room settings: {sorted(unknown)}")
-        return cls(**d)
+        return strict_from_dict(cls, d, "room")
 
 
 @dataclass
@@ -78,18 +55,6 @@ class Item:
     vertices: np.ndarray
     points: np.ndarray
     generator: str = ""
-
-
-def _rz(a: float) -> np.ndarray:
-    c, s = np.cos(a), np.sin(a)
-    T = np.eye(4)
-    T[:2, :2] = [[c, -s], [s, c]]
-    return T
-
-
-def _yaw(matrix: np.ndarray) -> float:
-    """Yaw of the asset's x axis in the upright frame (R_z(yaw) @ diag(scale))."""
-    return float(np.arctan2(matrix[1, 0], matrix[0, 0]))
 
 
 def _square_offset(yaw: float, room_yaw: float) -> float:
@@ -188,8 +153,6 @@ def fit_inside(room: Room, items: list[Item], skip: set[int], cfg: Config) -> di
     first grows guessed walls (``room`` changes in place). Returns id -> {"matrix":
     new matrix, "info": what was done}, for every item handled."""
     out = {}
-    if not cfg.enabled:
-        return out
     grown = grow_walls(room, [it for it in items if it.id not in skip], cfg)
     if grown:
         room.info["grown_by_placement"] = grown
@@ -204,13 +167,13 @@ def fit_inside(room: Room, items: list[Item], skip: set[int], cfg: Config) -> di
         info: dict = {}
 
         # --- square to the walls
-        turn = _square_offset(_yaw(M), room.yaw)
+        turn = _square_offset(yaw_of(M), room.yaw)
         if cfg.snap_yaw_deg > 0 and 1e-6 < abs(turn) <= np.radians(cfg.snap_yaw_deg):
             fp = footprint(it, M, room)
             c = _to_scene((fp.min(0) + fp.max(0)) / 2, room)
             pivot = np.eye(4)
             pivot[:2, 3] = c
-            M = pivot @ _rz(turn) @ np.linalg.inv(pivot) @ M
+            M = pivot @ rot_z(turn, homogeneous=True) @ np.linalg.inv(pivot) @ M
             info["snapped_deg"] = round(float(np.degrees(turn)), 2)
 
         # --- push inside
@@ -237,7 +200,7 @@ def fit_inside(room: Room, items: list[Item], skip: set[int], cfg: Config) -> di
 
         # --- back against an observed wall
         size = fmax - fmin
-        square = np.degrees(abs(_square_offset(_yaw(M), room.yaw))) <= cfg.back_max_angle
+        square = np.degrees(abs(_square_offset(yaw_of(M), room.yaw))) <= cfg.back_max_angle
         wall_kind = it.generator in cfg.back_generators
         if cfg.back_to_wall > 0 and wall_kind and square and size.max() >= cfg.back_min_size:
             best = None

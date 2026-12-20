@@ -390,52 +390,6 @@ def test_lift_settings_are_checked():
         _lift([(0, "cabinet", _box_mask(5, 30, 5, 25), 0.9)], voxels=0.1)
 
 
-# --- whole-object crops (instances/complete.py) -------------------------------------------
-
-
-def test_source_intrinsics_undo_the_resize_and_crop():
-    from real2proc.instances.complete import source_intrinsics
-
-    K = np.array([[400.0, 0, 259], [0, 400, 147], [0, 0, 1]])
-    assert np.allclose(source_intrinsics(K, (294, 518)), K)  # the model's own size
-    Ks = source_intrinsics(K, (720, 1280))  # 1280x720 -> 518x291 (+ padding to 294)
-    assert np.isclose(Ks[0, 0], 400 * 1280 / 518) and np.isclose(Ks[0, 2], 1280 / 2, atol=2)
-
-
-def test_complete_view_paints_hidden_and_cut_off_parts():
-    """A wall-like object at 2 m, its left part hidden behind something at 1 m and its
-    right end past the image edge: the photo stays where it is seen, the rest is painted
-    from its points; the thing in front is not painted over where the object is seen."""
-    from real2proc.instances.complete import complete_view
-
-    h, w = 294, 518
-    K = np.array([[300.0, 0, w / 2], [0, 300, h / 2], [0, 0, 1]])
-    E = np.hstack([np.eye(3), np.zeros((3, 1))])
-    # the object: x in [-1, 2.5] m (past the right edge at x = 1.73), y in [-0.4, 0.4]
-    xs, ys = np.meshgrid(np.arange(-1.0, 2.5, 0.01), np.arange(-0.4, 0.4, 0.01))
-    pts = np.stack([xs.ravel(), ys.ravel(), np.full(xs.size, 2.0)], 1)
-    cols = np.full((len(pts), 3), (200, 100, 50), np.uint8)
-    depth = np.full((h, w), 4.0)
-    u = (K[0, 0] * pts[:, 0] / 2 + K[0, 2]).round().astype(int)
-    v = (K[1, 1] * pts[:, 1] / 2 + K[1, 2]).round().astype(int)
-    ok = (u >= 0) & (u < w)
-    depth[v[ok], u[ok]] = 2.0
-    occ = np.zeros((h, w), bool)
-    occ[:, 80:180] = True  # something at 1 m in front of the object's left part
-    depth[occ] = 1.0
-    frame = np.full((h, w, 3), 30, np.uint8)
-    frame[depth == 2.0] = (210, 110, 60)
-    mask = depth == 2.0  # SAM 3 sees the object where it is not hidden
-    canvas, alpha, filled, (ox, oy) = complete_view(frame, mask, pts, cols, depth, K, E)
-    assert ox == 0 and canvas.shape[1] > w  # the canvas reaches past the right edge
-    rows = slice(oy + 130, oy + 160)
-    assert alpha[rows, ox + 115 : ox + 175].all() and filled[rows, ox + 115 : ox + 175].all()
-    assert alpha[rows, ox + w + 10 : ox + w + 60].all()  # past the edge: painted
-    assert not filled[mask.nonzero()[0] + oy, mask.nonzero()[1] + ox].any()  # photo kept
-    assert not alpha[rows, ox + 5 : ox + 20].any()  # left of the object: nothing
-    assert np.abs(canvas[oy + 145, ox + 120].astype(int) - (210, 110, 60)).max() < 20
-
-
 def test_graph_joins_groups_never_seen_together_when_one_lies_inside_the_other():
     """Step 4b: two groups of one generator that no view could test join when one lies
     inside the other's convex hull (a sofa seen from the front and from the back); one

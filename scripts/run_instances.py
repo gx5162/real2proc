@@ -1,12 +1,10 @@
-"""Stage B (instances): find and label objects with SAM 3 in the keyframes, then decide
-in 3D which masks and points are one object, with per-object masks, crops and point
-clouds on top of stage A's geometry.
+"""Stage B (instances): find and label objects with SAM 3 in the keyframes, then decide in
+3D which masks and points are one object (instances.lift).
 
     python scripts/run_instances.py outputs/scenes/kitchen --video kitchen.mp4
 
-Needs <scene>/geometry.npz and <scene>/frames/ from scripts/run_geometry.py, run on
-the same video. SAM 3 runs on each keyframe on its own (no tracking); objects come
-from instances.lift. Writes into the scene directory
+Needs <scene>/geometry.npz and <scene>/frames/ from run_geometry.py on the same video.
+SAM 3 runs on each keyframe on its own (no tracking). Writes into the scene directory
 
     instances.json      one record per object: generator, vote, keyframes, crops, points
     masks.npz           keyframe masks, aligned with geometry.npz
@@ -15,8 +13,7 @@ from instances.lift. Writes into the scene directory
     sam3_keyframes.npz  SAM 3's raw detections: --force --reuse-detections redoes only
                         the 3D part
 
-Prompts and settings come from configs/instances.yaml. Skips if instances.json exists,
-unless --force.
+Settings: configs/instances.yaml. Skips if instances.json exists, unless --force.
 """
 
 import argparse

@@ -19,9 +19,7 @@ icp:
   mesh_samples: 8000
   iterations: 40
   # size: uniform (one scale for all three axes, the measured height over the asset's
-  # height: proportions kept, nothing fitted), none (the size stage C predicted) or axes
-  # (a fitted stretch per axis: distorts handles and legs, and a fitted size only grows,
-  # since asset surface without points costs nothing)
+  # height: proportions kept) or none (the size stage C predicted)
   fit_scale: uniform
   # uniform: allowed range of that scale; null: none (the measured height decides, so a
   # mislabelled object keeps its real size instead of being stretched to the range)
@@ -40,12 +38,8 @@ icp:
   max_step: 0.1
   # a point this close to the asset surface counts as explained
   inlier_dist: 0.02
-  # axes: how far (log scale) the proportions may drift where the points say little
-  scale_prior_std: 0.5
-  # axes, start: per-axis stretch within x/÷ this factor of the median
-  max_aspect_change: 2.0
-  # axes: per-axis stretch of the predicted asset, allowed range
-  scale_bounds: [0.2, 5.0]
+  # smallest scale the footprint cap may set
+  min_scale: 0.2
   # flag the fit as ambiguous when another start scores within this factor
   ambiguous_ratio: 1.1
   seed: 0

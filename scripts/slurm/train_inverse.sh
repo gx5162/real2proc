@@ -6,16 +6,13 @@
 #   sbatch scripts/slurm/train_inverse.sh /scratch/network/$USER/real2proc/synth/objects \
 #       /scratch/network/$USER/real2proc/logs/c1_all --steps 150000 --ema-decay 0.9999
 #
-# Budget: ~19 steps/s at batch 32 on an RTX 5080 (logs/c1_all: 10k steps in 529 s), an
-# A100 about as fast or faster: 150k steps ~2-3 h. For the default dataset (32 x 300
-# objects, 230k views) that is ~20 passes; more steps mostly overfit (watch the val
-# mae in the log). The --time below (8 h) leaves a wide margin.
+# Budget: ~19 steps/s at batch 32 on an RTX 5080, an A100 about as fast: 150k steps ~2-3 h.
+# More steps mostly overfit (watch the val mae in the log).
 #
-# train_inverse.py saves its checkpoint (OUT/last.pt) only at the end: a job stopped by
-# --time keeps nothing, so keep --time well above the expected run time.
+# train_inverse.py saves OUT/last.pt only at the end: a job stopped by --time keeps
+# nothing, so keep --time (8 h) well above the expected run time.
 #
-# Environment (same as gen_data.sh): CONDA_MODULE (default anaconda3/2025.12),
-# CONDA_ENV (default /scratch/network/$USER/envs/real2proc). Pick a GPU type with
+# Environment (same as gen_data.sh): CONDA_MODULE, CONDA_ENV. Pick a GPU type with
 # sbatch's own flag, e.g. sbatch --gres=gpu:nvidia_a100:1 scripts/slurm/train_inverse.sh ...
 # The DINOv2 weights load from data/checkpoints/dinov2 (no internet needed).
 #SBATCH --job-name=r2p_train

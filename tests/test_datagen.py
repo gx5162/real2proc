@@ -101,7 +101,7 @@ def test_sample_contents(dataset, name):
         assert s["K"].shape == (V, 3, 3) and s["c2w"].shape == (V, 4, 4)
 
         SCHEMAS[name].validate(s["params"])  # JSON round trip keeps params valid
-        x, m = enc.encode(s["params"])  # x is the encoding of the stored params
+        x, m = enc.encode(s["params"])
         np.testing.assert_array_equal(s["x"], x)
         np.testing.assert_array_equal(s["x_mask"], m)
 

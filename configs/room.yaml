@@ -35,12 +35,10 @@ default_height: 2.6
 ceiling_clearance: 0.3
 height_percentile: 99.0
 
-# notches: the empty corners of the box are cut out (an L-shaped room, a hallway off one
-# side). Everything seen (points, objects) is marked on a grid of notch_cell metres (a
-# cell with at least notch_min_points points), grown by notch_margin, and the camera
-# path by camera_clearance; a notch is the largest empty rectangle from a corner, at
-# least min_notch on both sides, kept while the room stays one piece nowhere narrower
-# than min_width
+# notches: empty corners of the box are cut out (an L-shaped room). Occupancy grid of
+# notch_cell metres (>= notch_min_points per cell), grown by notch_margin (the camera path
+# by camera_clearance); a notch is the largest empty corner rectangle, >= min_notch per
+# side, kept while the room stays >= min_width wide everywhere
 notches: true
 notch_cell: 0.1
 notch_min_points: 2

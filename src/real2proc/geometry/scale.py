@@ -1,26 +1,10 @@
 """Gravity and metric scale for stage A's geometry (numpy only).
 
-VGGT gives cameras and depth in arbitrary units, in the frame of the first camera.
-This module finds
-
-- **gravity** (the world up vector): from the floor plane's normal; else from the walls
-  (up is perpendicular to every wall normal); else from the cameras (phones are held
-  roughly upright, so the average image-down axis points roughly down).
-- **scale** (metres per model unit): every size we know in metres and can measure in
-  model units gives one guess, ``metres / measured size``. Guesses are of three kinds,
-  and the scale comes from the best kind there is:
-
-  1. ``measured``: sizes you measured yourself (``--known door=2.10``, the height you
-     held the phone at, ``--camera-height``);
-  2. ``learned``: metric depth from MoGe-2 against VGGT's depth, over the keyframes
-     (geometry/metric_depth.py; computed by run_scale.py, passed in as ratios);
-  3. ``prior``: the height of objects of standard size (doors, fridges) from stage B.
-
-  Within a kind, guesses are weighted by how tight they are and combined by a weighted
-  median, so one bad guess (a door cut off by the frame) cannot drag the result. Every
-  guess is kept in scale.json, and one far from the result raises a warning.
-
-Nothing is rescaled: geometry.npz keeps model units and gets ``scale`` and ``gravity``.
+Gravity comes from the floor plane, else the walls, else the cameras' mean image-down axis.
+Scale (metres per model unit): each known size gives a guess ``metres / measured size``;
+guesses are ``measured`` (--known, --camera-height), ``learned`` (MoGe-2 metric depth) or
+``prior`` (standard object heights). The best kind present wins, combined by a weighted
+median so one bad guess cannot drag the result. geometry.npz keeps model units.
 """
 
 from __future__ import annotations

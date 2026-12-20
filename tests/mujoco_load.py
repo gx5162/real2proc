@@ -1,4 +1,4 @@
-"""Load exported URDF / MJCF models into MuJoCo (no bpy)."""
+"""Test helper: load exported URDF / MJCF models into MuJoCo (no bpy)."""
 
 from __future__ import annotations
 

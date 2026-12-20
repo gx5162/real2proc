@@ -1,17 +1,9 @@
 """SAM 3 detections + geometry -> object instances (numpy / OpenCV, no model).
 
-SAM 3 detects the prompts in each keyframe on its own (``sam3.Sam3Detector``); each
-detection is a "track" of one mask in ``Tracks``. Objects are decided in 3D:
-
-1. Which masks are one object: the mask graph (``instances.maskgraph``), a
-   multi-view consensus test over every keyframe mask. The category is voted over the
-   object's masks (score x mask area, per generator); an object whose vote goes to
-   "ignore" (a look-alike prompt) is dropped.
-2. Which points are the object's: every scene voxel goes to the object whose masks
-   cover it in most views that see it (``instances.lift``).
-3. Crops: the keyframes where most of the object is visible and its mask agrees with
-   its points, at least ``crop_min_angle`` apart in viewing direction, cut from the
-   full-resolution video frames as RGBA (alpha = SAM 3's mask).
+Each SAM 3 detection is a "track" of one mask. Objects are decided in 3D: the mask graph
+(``instances.maskgraph``) groups masks and votes the category; voxel ownership
+(``instances.lift``) gives each object its points; crops are full-resolution RGBA cuts
+(alpha = SAM 3's mask) from well-visible keyframes ``crop_min_angle`` apart.
 """
 
 from __future__ import annotations
@@ -40,8 +32,7 @@ class Detection:
 
 @dataclass
 class Tracks:
-    """What SAM 3 found in the keyframes, independent of the model: each detection is
-    its own track, with one mask."""
+    """What SAM 3 found in the keyframes; each detection is its own track, with one mask."""
 
     frame_ids: list[int]  # video frames that were processed (the keyframes)
     source_size: tuple[int, int]  # (H, W) of the video frames
@@ -101,10 +92,6 @@ class Config:
     crop_margin: float = 0.1
     # scene points: this fraction of the scene's pixels, by depth confidence
     conf_keep: float = 0.7
-    # crops of the whole object: the parts hidden or out of view painted from its 3D
-    # points (instances.complete; settings in `completion`)
-    complete: bool = False
-    completion: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -167,10 +154,6 @@ def _build(candidates, tracks, geom, source_frames, cfg):
     dets, votes, generator, confidence, masks, frame_members, points, crop_frames)."""
     kf_ids = [int(i) for i in geom.frame_ids]
     h, w = geom.image_size
-    if cfg.complete:
-        from real2proc.instances.complete import CompleteConfig, complete_view
-
-        complete_cfg = CompleteConfig.from_dict(cfg.completion)
     all_masks = np.zeros((len(candidates), geom.num_frames, h, w), dtype=bool)
     objects, crops, points = [], {}, {}
     for oid, c in enumerate(candidates):
@@ -210,11 +193,6 @@ def _build(candidates, tracks, geom, source_frames, cfg):
             if src_mask is None or fid not in source_frames:
                 continue
             image = source_frames[fid]
-            if cfg.complete and len(pts):
-                image, src_mask, _, _ = complete_view(
-                    image, src_mask, pts, cols, geom.depth[i], geom.intrinsics[i],
-                    geom.extrinsics[i], complete_cfg,
-                )  # fmt: skip
             crops[oid].append((fid, _crop_rgba(image, src_mask, cfg)))
             obj.crops.append(f"crops/{oid}/{fid:06d}.png")
         objects.append(obj)

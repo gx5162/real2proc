@@ -4,22 +4,14 @@
     python scripts/run_scale.py outputs/scenes/kitchen --known door=2.10 --ply
     python scripts/run_scale.py outputs/scenes/kitchen --scale 1.48
 
-The scale comes from, best first (real2proc.geometry.scale):
-
-1. sizes you measured: --known <generator or object id>=<metres> (an object's height),
-   --camera-height <metres> (how high you held the phone);
-2. metric depth: MoGe-2 (geometry/metric_depth.py) on the keyframes in <scene>/frames,
-   given VGGT's focal length, against VGGT's depth (needs a GPU; metric_depth in
-   configs/scale.yaml);
-3. standard sizes of stage B objects (doors, fridges), if run after run_instances.py.
-
-All are listed in scale.json; one far from the result raises a warning. --scale sets
-the scale outright (gravity is still estimated).
+Scale cues, best first (real2proc.geometry.scale): sizes you measured (--known <generator
+or object id>=<metres>, --camera-height <metres>); MoGe-2 metric depth against VGGT's depth
+(needs a GPU); standard sizes of stage B objects (doors, fridges). A cue far from the result
+raises a warning. --scale sets the scale outright (gravity is still estimated).
 
 Fills ``scale`` and ``gravity`` in <scene>/geometry.npz (cameras, depth and stage B's
-outputs stay in model units) and writes <scene>/scale.json: the floor plane, every
-plane found and every scale guess with its source. --ply writes points_upright.ply, the
-scene in metres with +z up and the floor at z = 0, to check the result in MeshLab.
+outputs stay in model units) and writes <scene>/scale.json (floor, planes, scale guesses).
+--ply writes points_upright.ply (metres, +z up, floor at z = 0).
 Skips if scale.json exists, unless --force.
 """
 

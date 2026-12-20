@@ -8,12 +8,7 @@ from contextlib import contextmanager
 @contextmanager
 def cleanup_new_datablocks(keep=()):
     """Remove the objects (except ``keep``), then orphaned meshes / images, created
-    inside the block.
-
-    Infinigen's exporters split the asset into per-part objects and bake textures, and
-    some factories (e.g. doors) leave helper objects behind; repeated builds otherwise
-    accumulate data and slow down.
-    """
+    inside the block. Without this, repeated builds accumulate data and slow down."""
     import bpy
 
     objects, meshes, images = set(bpy.data.objects), set(bpy.data.meshes), set(bpy.data.images)

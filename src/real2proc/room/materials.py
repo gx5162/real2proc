@@ -1,28 +1,21 @@
 """Wall, floor and ceiling materials of the room from the video.
 
-Infinigen gives a room's surfaces a material class picked by room type (plaster or tile
-walls; wood, tile or a rug on the floor; plaster ceilings, ``decorate.room_walls`` ..);
-the class draws its colours and pattern from the random seed. So a material is a
-(class, seed) pair, and this module picks the pair that looks most like the video:
-
-1. **Library** (``build_library``, once, bpy): every candidate class at ``seeds``
-   seeds, rendered flat-on under even white light, as ``assembly`` will apply it
-   (``apply_material``).
-2. **Crops** (numpy): keyframe patches that are all floor, all one wall or all
-   ceiling, by where their depth points lie in the room (objects masked out).
-3. **Match**: among the candidate classes for the room's type, the class whose renders
-   come closest to the crops in DINOv2 features (the pattern: smooth plaster, tiles,
-   wood); then that class's seed closest in features and mean colour (hue and
-   brightness). The (class, seed) per surface goes to room.json's ``materials``.
+Infinigen picks a material class per surface by room type and draws its colours and
+pattern from the seed, so a material is a (class, seed) pair. A library renders every
+candidate class at ``seeds`` seeds (bpy, once); keyframe crops of pure floor / wall /
+ceiling are matched to it: class by DINOv2 features (the pattern), then seed by features
+and mean colour. The result goes to room.json's ``materials``.
 """
 
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+
+from real2proc.utils import strict_from_dict
 
 KINDS = ("wall", "floor", "ceiling")
 LABELS = {"floor": 1, "wall": 2, "ceiling": 3}
@@ -59,11 +52,7 @@ class Config:
 
     @classmethod
     def from_dict(cls, d: dict) -> Config:
-        names = {f.name for f in fields(cls)}
-        unknown = set(d) - names
-        if unknown:
-            raise ValueError(f"unknown material settings: {sorted(unknown)}")
-        return cls(**d)
+        return strict_from_dict(cls, d, "material")
 
 
 # --------------------------------------------------------------------- Infinigen (bpy)
@@ -261,11 +250,10 @@ def features(images: list, dino) -> np.ndarray:
 
 
 def choose(crop_feats, crop_colour, lib_feats, lib_colours, classes: list[str], cfg: Config):
-    """(index of the best library entry, per-entry (score, cosine, chroma, light),
-    {class: class score}). The class is the pattern: the one whose best seed's DINOv2
-    feature is closest to the crops'. Within it the seed is picked by score = cosine
-    - chroma_weight * chromaticity difference - light_weight * |log brightness ratio|,
-    so colour picks among a class's seeds but cannot swap a smooth wall for wood."""
+    """(best library entry index, per-entry (score, cosine, chroma, light), {class: score}).
+
+    Class by DINOv2 cosine alone, then seed by cosine minus colour terms, so colour picks
+    among a class's seeds but cannot swap a smooth wall for wood."""
     mean = crop_feats.mean(0)
     cos = lib_feats @ (mean / np.linalg.norm(mean))
     scores = []

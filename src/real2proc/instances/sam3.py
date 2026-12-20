@@ -4,10 +4,8 @@ Needs ``transformers`` with SAM 3 (>= 5.x; see pyproject's ``instances`` extra) 
 access to the gated ``facebook/sam3`` checkpoint (README, "Model checkpoints").
 Written against transformers 5.25.1.
 
-Every prompt is detected in every keyframe on its own (no tracking); each detection
-belongs to the prompt that found it. Detections of different prompts may overlap (the
-same cabinet found as "cabinet" and "cupboard"); which are one object is decided in 3D
-(``instances.lift``).
+Every prompt is detected in every keyframe on its own (no tracking); detections of
+different prompts may overlap, and which are one object is decided later in 3D.
 """
 
 from __future__ import annotations
@@ -23,11 +21,9 @@ DEFAULT_MODEL = "data/checkpoints/sam3"
 
 
 class Sam3Detector:
-    """SAM 3 on single images (no tracking): every prompt on every frame on its own.
+    """SAM 3 on single images: each detection is its own "track" (one mask, one frame).
 
-    Each detection is its own "track" in the returned ``Tracks`` (one mask, one frame):
-    which detections are one object is decided later in 3D (``instances.lift``). Memory
-    is that of one image: the image is encoded once and every prompt reuses it."""
+    Each image is encoded once and every prompt reuses it, so memory is that of one image."""
 
     def __init__(self, model: str = DEFAULT_MODEL, device: str = "cuda", gpu_fraction: float = 0.6):
         """model: a local folder (``hf download facebook/sam3 --local-dir ...``) or a

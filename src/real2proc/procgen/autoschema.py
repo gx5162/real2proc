@@ -1,14 +1,8 @@
 """Generate draw-level schemas for Infinigen sim generators from recorded native builds.
 
-A generator's parameters are its random draws (see ``procgen.draws``): each call site of
-``uniform`` / ``randint`` / ``choice`` / ``weighted_sample`` ... in the generator file is
-one parameter. Values computed from draws (``door_thickness = U(0.05, 0.07) * depth``)
-are not parameters: the draw (the 0.05-0.07 factor) is. This makes params independent,
-box-bounded, and a complete description of the build.
-
-``collect(name, seeds)`` records native builds; ``make_schema`` turns the records into a
-``GeneratorSchema`` plus the name -> draw-site mapping; ``save`` / ``load`` keep them as
-JSON in ``procgen/schemas/``. Regenerate with ``scripts/gen_schemas.py`` when the
+Each random-draw call site in the generator file is one parameter (``procgen.draws``);
+values computed from draws are not. This makes params independent, box-bounded, and a
+complete description of the build. Regenerate with ``scripts/gen_schemas.py`` when the
 Infinigen submodule changes (sites are file:line:col positions).
 """
 
@@ -51,9 +45,8 @@ _PLUMBING_NAMES = {"ng_inputs", "input_kwargs", "params", "kwargs"}
 
 # generators whose sampling also happens in other Infinigen files
 EXTRA_MODULES = {
-    # the sim CabinetFactory wraps the shelves cabinet; its carcass is a LargeShelf.
-    # plywood.py (shader variant per material class) is left out: appearance only, and
-    # its draws branch on the material, so they would add many rare conditional params.
+    # the sim CabinetFactory wraps the shelves cabinet (carcass: LargeShelf). plywood.py
+    # is left out: appearance only, and it would add many rare conditional params
     "cabinet": [
         "infinigen.assets.objects.shelves.cabinet",
         "infinigen.assets.objects.shelves.large_shelf",

@@ -7,11 +7,9 @@
     params["size[1]"] = 1.2
     obj = gen.build(params, seed=0)                  # bpy object
 
-A generator's params are its random draws, named by its schema
-(``procgen/schemas/<name>.json``, made by ``procgen.autoschema``). ``build`` replays
-them: every draw site in the generator's files returns its param value instead of
-sampling, so geometry is a pure function of params. Randomness outside those files
-(material shader internals) follows ``seed`` and only affects appearance.
+A generator's params are its random draws (schema: ``procgen/schemas/<name>.json``).
+``build`` replays them at every draw site, so geometry is a pure function of params;
+randomness outside the generator's files (material shaders) follows ``seed``.
 """
 
 from __future__ import annotations

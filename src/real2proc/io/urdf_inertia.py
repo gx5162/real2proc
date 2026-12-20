@@ -1,17 +1,9 @@
 """Recompute link inertials in URDFs written by Infinigen's URDF exporter.
 
-Infinigen 1.26.0 ``urdf_exporter.URDFBuilder._populate_links`` writes, per visual mesh:
-
-- a correct mass (material density x world-space volume), but
-- an inertia tensor computed by trimesh at density 1 (``mass_properties["density"] =
-  mass / t.volume`` is a no-op because ``mass`` is an XML element), with negative
-  products of inertia clipped to zero, and
-- an ``<inertial><origin>`` in the object's world frame rather than the link frame,
-- one ``<inertial>`` per visual mesh, although URDF allows at most one per link.
-
-``fix_urdf_inertia`` keeps the exporter's per-mesh masses and replaces every link's
-inertials by one: the combined centre of mass and the full inertia tensor about it, in
-the link frame, computed from the exported mesh files. No bpy dependency.
+Infinigen 1.26.0's exporter writes a correct mass per visual mesh, but the inertia at
+density 1 (negative products clipped), the origin in the world frame, and one
+``<inertial>`` per mesh (URDF allows one per link). ``fix_urdf_inertia`` keeps the masses
+and writes one combined inertial per link, in the link frame. No bpy dependency.
 """
 
 from __future__ import annotations

@@ -250,9 +250,7 @@ that see it (the smallest mask, when nested: a box on a dresser; `lift` in the
 config). An object is the points of its voxels; one left with none (every view puts
 them in other objects) is dropped. Crops come from the keyframes where most of the
 object is visible (not hidden, not out of view) and its mask agrees with its 3D
-points. With `complete: true`, a crop shows the whole object: the parts hidden behind
-something or past the image edge are painted from its 3D points, and the photo is kept
-where the object is seen (`instances/complete.py`). The scene directory gets `instances.json`, `masks.npz` (keyframe masks aligned
+points. The scene directory gets `instances.json`, `masks.npz` (keyframe masks aligned
 with `geometry.npz`; format in `src/real2proc/io/instances.py`), RGBA crops in
 `crops/<id>/` and object point clouds in `points/<id>.ply`. `instances.json` also
 lists every SAM 3 detection, its prompt and the object it went into (or why none).
@@ -356,10 +354,10 @@ Per object, in metres with +z up and the floor at z = 0: an upright box around i
 points gives a first yaw, position and size; the exported asset's mesh (URDF, every
 joint closed) is then fitted to the points by ICP from four quarter turns, solving for
 yaw and position. The size is one scale for all three axes, the measured height (floor
-or lowest seen point to the top) over the asset's, within 0.5-2x, so the asset keeps
-its proportions. It is not fitted: only the seen points pull on the asset, so surface
-without points costs nothing and a fitted size only grows; a stretch per axis also
-distorts handles and legs (`icp.fit_scale`: `uniform`, `none` or `axes`).
+or lowest seen point to the top) over the asset's, so the asset keeps its
+proportions. It is not fitted: only the seen points pull on the asset, so surface
+without points costs nothing and a fitted size only grows (`icp.fit_scale`: `uniform`
+or `none`).
 What each object stands on (`placement/support.py`, `support:` in the config):
 furniture is fitted first and always stands on the floor, its height measured from the
 floor to its top (scans rarely see the bottom of anything). Small items (boxes, lamps,

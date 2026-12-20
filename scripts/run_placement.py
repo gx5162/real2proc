@@ -6,31 +6,15 @@
 Needs run_scale.py (scale and gravity in geometry.npz, floor in scale.json),
 run_instances.py (object points) and run_inverse.py --export (assets/<id>/*.urdf).
 
-Per object, in the upright frame (metres, +z up, floor at z = 0): an upright box
-around its points gives a first yaw, position and size (placement/obb.py); the
-asset's mesh is then fitted to the points by ICP from four quarter turns, solving for
-yaw and position, with one scale for all three axes from the measured height, so the
-asset keeps its proportions (placement/icp.py; icp.fit_scale in the config: none, or a
-fitted per-axis stretch instead).
+In the upright frame (metres, +z up, floor at z = 0): an upright box around each object's
+points gives a first pose (placement/obb.py); ICP from four quarter turns then fits the
+asset's yaw and position, with one scale from the measured height (placement/icp.py).
+Furniture stands on the floor; small items, lowest first, on the furniture top under them
+or the floor (placement/support.py). With room.json, assets are kept inside the walls and
+guessed walls may move out, updating room.json (placement/walls.py).
 
-What each object stands on (placement/support.py): furniture is fitted first, on the
-floor (its box reaches down to it, so its height is floor to top). Small items (boxes,
-lamps, bins...) come next, lowest first: each stands on the top of the furniture (or
-box) under it, the one closest to its lowest seen point, else on the floor, and slides
-until it is wholly on that top. Boxes stack.
-
-With room.json (run_room.py), every asset is then kept inside the walls
-(placement/walls.py): guessed walls move out past objects' own points (room.json is
-updated), yaws close to the room's axes are squared to them, assets sticking out are
-slid back in, and wall furniture close to an observed wall is slid against it. Doors and
-windows in openings are left to assembly. Writes <scene>/placements.json (format:
-src/real2proc/io/placements.py).
-
---ply writes placed.ply: every placed asset (one colour per object) in the upright
-frame, to open in MeshLab with points_upright.ply (run_scale.py --ply).
-
-Settings come from configs/placement.yaml. Skips if placements.json exists, unless
---force.
+Writes <scene>/placements.json; --ply also writes placed.ply (open with points_upright.ply).
+Settings: configs/placement.yaml. Skips if placements.json exists, unless --force.
 """
 
 import argparse
@@ -51,6 +35,7 @@ from real2proc.io.room import JSON_NAME as ROOM_JSON
 from real2proc.io.room import OPENING_KINDS, Room
 from real2proc.placement import icp, support, walls
 from real2proc.placement.obb import fit_box
+from real2proc.utils import yaw_of
 
 DEFAULT_CONFIG = Path(__file__).resolve().parents[1] / "configs" / "placement.yaml"
 MIN_POINTS = 50
@@ -91,7 +76,7 @@ def move(o: Placement, new: np.ndarray):
     t = new @ np.linalg.inv(o.matrix) @ np.append(o.info["translation"], 1.0)
     o.matrix = new
     o.info["translation"] = [round(float(v), 5) for v in t[:3]]
-    o.info["yaw_deg"] = round(float(np.degrees(np.arctan2(new[1, 0], new[0, 0]))) % 360, 3)
+    o.info["yaw_deg"] = round(float(np.degrees(yaw_of(new))) % 360, 3)
 
 
 def keep_inside(room: Room, placed: list, items: list, cfg: walls.Config, log: list):

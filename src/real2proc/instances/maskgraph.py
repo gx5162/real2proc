@@ -1,58 +1,30 @@
 """Objects from SAM 3's keyframe masks by multi-view consensus (numpy only).
 
-One test decides which masks are one object, in the spirit of MaskClustering (Yan et
-al., CVPR 2024): **two masks are the same object if the other views that see both of
-them put them in one mask.** (A "track" here is one SAM 3 detection: its masks; with
-per-keyframe detection, one mask.)
-
-1. **Nodes.** Every SAM 3 mask in every keyframe, with its 3D points (its pixels'
-   depth, the confident ones if there are enough, ``Geometry``'s world frame).
-2. **Who sees what.** Each node's points are projected into every keyframe. A
-   keyframe sees the node if at least ``visible`` of its points land in the image
-   with depth agreeing to ``depth_tol`` (not hidden behind something nor out of view).
-   A mask there holds the node if it covers at least ``contained`` of those points.
-3. **Masks of several objects.** The same test checks each mask on its own: if, in
-   most other views that see it, no mask holds its points but two or more share them,
-   it covered several objects (a wardrobe and the dresser beside it). It is set aside:
-   it neither joins objects nor counts as holding anything.
-4. **Consensus.** In a view, a node's mask is the smallest one holding it (a box on a
-   dresser is held by its own mask, not the dresser's). For two nodes whose points
-   are near each other, the observers are the views that see both and have a mask on
-   each (a view where SAM 3 found nothing there says nothing); the supporters, those
-   where it is the same mask. They are one object if supporters / observers >=
-   ``consensus`` (over at least ``min_observers`` views; ``consensus_same_kind`` when
-   both masks are of one generator): a glimpse joins its object,
-   a duplicate from a second prompt merges, views with separate masks keep two objects
-   apart. Parts (``parts``: a cabinet's door found as "door") join their container
-   when any mask holds both.
-4b. **Never seen together.** Two groups of one generator that no view could test (no
-   mask pair between them has ``min_observers`` views seeing both: a sofa seen from
-   its front in some keyframes and its back in others) are one object when, in 3D,
-   one lies inside the other: at least ``unseen_contained`` of its points inside the
-   other's convex hull. Groups that views keep apart stay apart.
-5. **Objects.** Connected groups of nodes. The type is voted over the group's masks
-   (score x area), seen in at least ``min_views`` keyframes, and at least
-   ``min_extent`` x the scene's median depth across (no specks).
+In the spirit of MaskClustering (Yan et al., CVPR 2024): every mask is a node with 3D
+points; **two nearby masks are one object if the other views that see both put them in
+one mask** (the smallest mask holding each, so a box on a dresser stays separate). Masks
+that other views split across several masks are set aside; parts (a cabinet's door) join
+their container when any mask holds both; same-generator groups no view could test join
+when one lies inside the other's convex hull. The category is voted by score x area.
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field
 
 import numpy as np
 
 from real2proc.instances.vocabulary import IGNORE, Vocabulary
 from real2proc.io.geometry import Geometry
+from real2proc.utils import strict_from_dict
 
 
 @dataclass
 class GraphConfig:
     # two masks are one object when this fraction of the views that see both put them
-    # in one mask, over at least min_observers views; consensus_same_kind for two masks
-    # of the same generator (SAM 3 masks a bed whole in some views, its frame and
-    # mattress apart in others), consensus for different ones (a dresser beside a
-    # wardrobe, masked as one unit in most views); None: consensus for both
+    # in one mask, over at least min_observers views; consensus_same_kind applies to two
+    # masks of one generator (None: use consensus for both)
     consensus: float = 0.9
     consensus_same_kind: float | None = None
     min_observers: int = 2
@@ -80,11 +52,7 @@ class GraphConfig:
 
     @classmethod
     def from_dict(cls, d: dict) -> GraphConfig:
-        names = {f.name for f in fields(cls)}
-        unknown = set(d) - names
-        if unknown:
-            raise ValueError(f"unknown mask graph settings: {sorted(unknown)}")
-        return cls(**d)
+        return strict_from_dict(cls, d, "mask graph")
 
 
 @dataclass

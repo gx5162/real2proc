@@ -9,21 +9,17 @@
 # --max-objects ...).
 #
 # Run directly, the script submits three jobs:
-#   1. predict  (1 GPU, PREDICT_TIME, default 59 min: Adroit's gpu-test QOS, which
-#      starts quickly). ~10 min per checkpoint for the default test split (32 x 15
-#      objects x 2 views); with many checkpoints, raise PREDICT_TIME.
-#   2. metrics  (CPU array, one task per generator, after 1 succeeded): builds the true
-#      and predicted assets in Blender and scores them. No GPU, so it doesn't wait for
-#      one or count against the per-user GPU limit. ~3-5 min per checkpoint per task.
+#   1. predict  (1 GPU, PREDICT_TIME, default 59 min: fits Adroit's quick-starting gpu-test
+#      QOS). ~10 min per checkpoint on the default test split.
+#   2. metrics  (CPU array, one task per generator, after predict succeeded): builds the
+#      true and predicted assets in Blender and scores them. CPU only, so it doesn't wait
+#      for a GPU. ~3-5 min per checkpoint per task.
 #   3. summary  (after every metrics task has ended, also failed ones): the tables.
-# If a step failed, rerun it alone, e.g. a metrics task (from the repo root, env active):
+# Rerun a failed step alone (from the repo root, env active), e.g.
 #   python scripts/eval_inverse.py metrics -o OUT --generator chair
-#   python scripts/eval_inverse.py summary -o OUT
 #
-# Environment (same as gen_data.sh): CONDA_MODULE (default anaconda3/2025.12),
-# CONDA_ENV (default /scratch/network/$USER/envs/real2proc), ACCOUNT (optional).
-# DATA must hold the rendered test split (gen_data.sh makes one); the DINOv2 weights
-# load from data/checkpoints/dinov2.
+# Environment (same as gen_data.sh): CONDA_MODULE, CONDA_ENV, ACCOUNT (optional).
+# DATA must hold the rendered test split; DINOv2 weights load from data/checkpoints/dinov2.
 set -euo pipefail
 
 [ $# -ge 3 ] || { sed -n '4,9p' "$0" >&2; exit 2; }

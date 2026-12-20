@@ -1,7 +1,5 @@
-"""Evaluate stage C models on the synthetic held-out objects, DI-PCG style: build the
-predicted and the true asset and compare shapes (CD, EMD, F-Score, real2proc.eval.shape),
-plus the param error in the model's encoding. Any number of checkpoints, scored on the
-same objects and views.
+"""Evaluate stage C checkpoints on the synthetic held-out objects, DI-PCG style: build the
+predicted and true assets and compare shapes (CD, EMD, F-Score), plus the param error.
 
     # everything in one process (local GPU + Blender)
     python scripts/eval_inverse.py all --data data/synth/objects -o outputs/eval/c1 \\
@@ -11,22 +9,13 @@ same objects and views.
     python scripts/eval_inverse.py metrics -o OUT --index 3     # one generator (CPU, bpy)
     python scripts/eval_inverse.py summary -o OUT
 
-predict (GPU): for every object of --split ("test" = the half of the rendered test
-split kept for final scores, "val" the other half; inverse.data.objects), picks --views
-views with a fixed seed and samples --samples param vectors per view with each model.
-Two picks per view: the medoid of the samples (what the pipeline uses) and the first
-sample alone. Writes OUT/run.json and OUT/predictions.jsonl.
-
-metrics (CPU, bpy + Infinigen): builds the true asset of every object of one generator
-(from params.txt and its seed) and each prediction, samples surfaces, scores them.
-Baseline row "random object": another held-out object's true asset of the same
-generator, i.e. a model that ignores the image. Writes OUT/metrics/<generator>.jsonl.
-Assets are built in their rest pose (joints closed).
-
-summary: OUT/summary.md (tables in the layout of DI-PCG's Table 1, plus per generator)
-and OUT/summary.csv. Means are over a generator's views, then over generators (each
-generator weighs the same). A prediction whose asset fails to build is left out of the
-shape means and counted in "failed".
+predict (GPU): samples --samples param vectors for --views fixed views of every --split
+object ("test" = the half of the rendered test split kept for final scores, "val" the
+other half); keeps the medoid (what the pipeline uses) and the first sample.
+metrics (CPU, bpy): builds true and predicted assets in rest pose and scores them; the
+"random object" baseline is another held-out object of the same generator.
+summary: OUT/summary.md and summary.csv; means over views, then over generators. Failed
+builds are left out of the shape means and counted.
 """
 
 import argparse
@@ -53,7 +42,7 @@ PICKS = ("medoid", "first")
 BASELINE = "random object"
 
 
-# ------------------------------------------------------------------ predict
+# --- predict
 
 
 def held_out_views(data, generator, split, views, seed, max_objects=None):
@@ -172,7 +161,7 @@ def _parse_ckpt(s):
     return name, str(Path(path).resolve())
 
 
-# ------------------------------------------------------------------ metrics
+# --- metrics
 
 
 def mesh_triangles(obj):
@@ -276,7 +265,7 @@ def cmd_metrics(args):
         )
 
 
-# ------------------------------------------------------------------ summary
+# --- summary
 
 
 def _metric_names():
@@ -389,7 +378,7 @@ def cmd_summary(args):
     print((out / "summary.md").read_text())
 
 
-# ------------------------------------------------------------------ CLI
+# --- CLI
 
 
 def main():

@@ -6,12 +6,12 @@ import mujoco
 import numpy as np
 import pytest
 
-from real2proc.io.mujoco_load import joints, load_model
 from real2proc.io.urdf_inertia import read_inertials
 from real2proc.procgen.build import sample_params
 from real2proc.procgen.export import export_asset
 from real2proc.procgen.generator import GENERATORS
 from real2proc.procgen.schema import SCHEMAS
+from tests.mujoco_load import joints, load_model
 
 # full (collision) exports + simulation for two generators (hinge and slider joints);
 # every generator gets the kinematic comparison against Infinigen's own export
@@ -170,7 +170,7 @@ def test_export_is_reproducible(tmp_path):
 @pytest.fixture(scope="module")
 def static_exports(tmp_path_factory):
     """{(name, fmt): (model path, built asset's bounds)}."""
-    from real2proc.procgen.build import build_asset, face_vertices
+    from real2proc.procgen.build import build_asset
     from tests.test_procgen import _delete
 
     root = tmp_path_factory.mktemp("static")

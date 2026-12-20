@@ -6,22 +6,14 @@
 Needs run_scale.py (scale and gravity in geometry.npz, floor in scale.json) and
 run_instances.py (object masks, removed before looking for walls).
 
-In the upright frame (metres, +z up, floor at z = 0): walls are planes fitted to the
-scan, snapped to a rectangle; sides the video never saw are closed just past everything
-seen, and corners of the rectangle it found empty are cut out (an L-shaped room); the
-ceiling is the scan's, or 2.6 m (room/layout.py). Every object found as a door or window
-goes in its closest wall (seen or not), as wide and tall as its points
-(room/openings.py).
-The wall, floor and ceiling materials are Infinigen's (class, seed) that look most like
-crops of those surfaces in the keyframes (room/materials.py; the library of renders is
-built in data/room_materials/ on first use, about a minute). Writes <scene>/room.json
-(format: src/real2proc/io/room.py), which assembly turns into Infinigen walls, floor
-and ceiling.
+In the upright frame (metres, +z up, floor at z = 0): walls are planes fitted to the scan,
+snapped to a rectangle; unseen sides are closed just past everything seen and empty corners
+are cut out (room/layout.py). Doors and windows go in their closest wall (room/openings.py).
+Materials are the Infinigen (class, seed) that best match keyframe crops (room/materials.py;
+the render library is built in data/room_materials/ on first use, about a minute).
 
---ply writes room.ply: the room's inside as a mesh, to open in MeshLab with
-points_upright.ply (run_scale.py --ply).
-
-Settings come from configs/room.yaml. Skips if room.json exists, unless --force.
+Writes <scene>/room.json; --ply also writes room.ply (the room's inside as a mesh).
+Settings: configs/room.yaml. Skips if room.json exists, unless --force.
 """
 
 import argparse

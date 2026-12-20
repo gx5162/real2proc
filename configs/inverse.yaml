@@ -1,8 +1,7 @@
 # Stage C (inverse model) on a scene (scripts/run_inverse.py). Every key can be
 # overridden on the command line, e.g. --num-samples 16.
 
-# trained C1 model from scripts/train_inverse.py (c1_all: all 32 generators, 10
-# objects each, so rough; c1_small: 18 generators)
+# trained C1 model from scripts/train_inverse.py
 checkpoint: logs/c1_all/last.pt
 device: cuda
 # param vectors sampled per crop; the prediction is the medoid of all of them

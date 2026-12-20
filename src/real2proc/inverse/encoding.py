@@ -1,29 +1,14 @@
 """Parameter encoding: a generator's params <-> a fixed-length vector in [-1, 1].
 
-The diffusion model generates fixed-length float vectors; generator params are a dict
-of mixed types (``procgen.schema``). ``ParamEncoding(schema)`` maps between the two:
-
     enc = ParamEncoding(SCHEMAS["drawer"])
     x, mask = enc.encode(params)      # float32 [enc.dim], float32 [enc.dim]
     params = enc.decode(x)            # valid params for Generator.build
 
-Layout, in schema order (one ``Slot`` per non-fixed param, see ``enc.slots``):
-
-- ``Continuous``                 1 value, [low, high] scaled linearly to [-1, 1]
-- ``Integer`` with <= ONEHOT_MAX values: one-hot (+1 / -1) over low..high;
-  otherwise 1 value, scaled like a continuous one and rounded on decode
-- ``Categorical``                one-hot (+1 / -1) over its choices; argmax on decode
-- ``Vector``                     ``size`` (or ``max_size``) values, scaled; padding is
-  masked out
-- ``fixed`` params               no slots; ``Generator`` fills them in
-
-``mask`` is 1 where the target is defined: 0 for a conditional param the build did not
-reach, and for padding of variable-length vectors. Use it to mask the training loss.
-
-``decode`` outputs a value for every non-fixed param, conditional ones included: a build
-only replays the draws it reaches and ignores the rest, so the model never has to
-decide which conditional params are present. Decoded values are clipped to the schema
-bounds, so any vector decodes to params that pass ``schema.validate``.
+Continuous: 1 scaled value; Integer: one-hot (+1 / -1) if <= ONEHOT_MAX values, else 1
+scaled value; Categorical: one-hot; Vector: ``size`` (or ``max_size``) scaled values;
+fixed params: no slots. ``mask`` is 0 for unreached conditional params and vector
+padding (mask the loss with it). ``decode`` outputs every non-fixed param (a build
+ignores draws it does not reach) and clips to the schema bounds, so any vector is valid.
 """
 
 from __future__ import annotations
@@ -116,11 +101,6 @@ class ParamEncoding:
         if x.shape != (self.dim,):
             raise ValueError(f"expected shape ({self.dim},), got {x.shape}")
         return {s.name: _decode(self._params[s.name], x[s.start : s.stop]) for s in self.slots}
-
-    def encode_many(self, params_list: list[dict]) -> tuple[np.ndarray, np.ndarray]:
-        """-> (X, M), float32 [n, dim]."""
-        pairs = [self.encode(p) for p in params_list]
-        return np.stack([x for x, _ in pairs]), np.stack([m for _, m in pairs])
 
 
 # ------------------------------------------------------------------ per param type

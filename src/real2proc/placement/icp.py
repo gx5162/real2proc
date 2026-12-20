@@ -1,46 +1,30 @@
-"""Fit an exported asset to an object's points (stage D): yaw and position, with one
-scale for all three axes set by the measured height, so the asset keeps its proportions
-(``Config.fit_scale``: or no scale, or a fitted stretch per axis).
+"""Fit an exported asset to an object's points (stage D): yaw, position and one uniform
+scale set by the measured height, so the asset keeps its proportions.
 
     mesh = load_urdf_mesh("outputs/scenes/kitchen/assets/3/cabinet.urdf")
     fit = fit_asset(mesh, points_upright, box)    # box from placement.obb.fit_box
     fit.matrix                                    # (4, 4) asset frame -> upright frame
 
-The asset is placed as ``x = R_z(yaw) @ (scale * (q - b)) + t``: q a point of the asset
-(its URDF frame, metres, +z up, every joint at 0 = doors and drawers closed), b the
-centre of the asset's bounding-box bottom, t where b goes. t_z is held at the box's
-bottom: 0 for objects on the floor, else the lowest point seen (the cameras look down
-on most things, so that is where an object rests; a fit free in z grows hidden
-undersides down to whatever is below).
-
-ICP runs from four starts (the box yaw + 0, 90, 180, 270 degrees; the box cannot tell
-them apart) and keeps the one that explains the points best. Each step matches every
-observed point to the nearest point of the asset's surface and solves a damped
-Gauss-Newton step on the point-to-plane distances, dropping the worst matches.
-
-Only observed points pull on the mesh, never the reverse: the cameras saw one side of
-each object, and its back must not count as a miss. That is also why the size is not
-fitted by default: asset surface with no points near it costs nothing, so a fitted
-size only grows (``fit_scale: axes``, where a weak prior on the log scales holds it
-back, and not enough). The default takes it from the one dimension the points pin
-down: height, from the floor (or the lowest point seen) to the top. A height scale can
-still blow up an asset of the wrong proportions (a flat cooktop fitted to a 1 m range
-doubles its footprint), so the longer side of its footprint may not exceed
-``footprint_slack`` times the longer side of the box seen; the shorter side is no
-limit, since the cameras often see only an object's front, and its depth is a guess.
+Placement is ``x = R_z(yaw) @ (scale * (q - b)) + t``: q in the asset's URDF frame (metres,
++z up, joints at 0), b its bounding-box bottom centre; t_z is held at the box bottom (the
+cameras look down, so a z-free fit grows hidden undersides). ICP runs from the four
+quarter turns of the box yaw. Only observed points pull on the mesh (unseen backs must not
+count as misses), which is why size is not fitted: it would only grow. The height scale is
+capped so the footprint's longer side is at most ``footprint_slack`` x the box's.
 """
 
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 
 from real2proc.placement.obb import Box
+from real2proc.utils import chamfer, rot_z, yaw_of
 
-SCALE_MODES = ("uniform", "none", "axes")
+SCALE_MODES = ("uniform", "none")
 
 
 @dataclass(frozen=True)
@@ -48,27 +32,19 @@ class Config:
     max_points: int = 4000  # observed points used (random subset)
     mesh_samples: int = 8000  # points sampled on the asset surface
     iterations: int = 40
-    # size: "uniform" one scale for all three axes, the measured height over the asset's
-    # (proportions kept; not fitted), "none" the size stage C predicted, "axes" a fitted
-    # stretch per axis (distorts handles and legs; with points on one face it can grow
-    # unchecked along that face)
+    # "uniform": one scale, the measured height over the asset's; "none": stage C's size
     fit_scale: str = "uniform"
     # uniform: allowed range of the scale (None: no limit, the measured height decides)
     height_scale_bounds: tuple[float, float] | None = None
     # uniform: the asset's longer footprint side is at most this times the box's (None:
     # no limit)
     footprint_slack: float | None = 1.5
-    # pose: False = yaw and x, y (upright, bottom held at the box's); True = all six
-    # (roll, pitch, yaw, x, y, z), from the same starts
-    free_pose: bool = False
     trim: float = 0.15  # fraction of worst matches dropped each step
     point_weight: float = 0.1  # point-to-point term, relative to point-to-plane
     damping: float = 1e-3  # Levenberg-Marquardt, relative to the diagonal
     max_step: float = 0.1  # metres of translation per step
-    inlier_dist: float = 0.02  # metres; also the residual std in the scale prior
-    scale_prior_std: float = 0.5  # in log scale, around the asset's own proportions
-    max_aspect_change: float = 2.0  # start: per-axis scale within x/÷ this of the median
-    scale_bounds: tuple[float, float] = (0.2, 5.0)  # per-axis scale vs the predicted asset
+    inlier_dist: float = 0.02  # metres
+    min_scale: float = 0.2  # floor for the footprint-capped scale
     ambiguous_ratio: float = 1.1  # second-best start scores within this factor: ambiguous
     seed: int = 0
 
@@ -79,9 +55,8 @@ class Config:
     @classmethod
     def from_dict(cls, d: dict) -> Config:
         d = {k: v for k, v in d.items() if k in cls.__dataclass_fields__}
-        for k in ("scale_bounds", "height_scale_bounds"):
-            if d.get(k) is not None:
-                d[k] = tuple(d[k])
+        if d.get("height_scale_bounds") is not None:
+            d["height_scale_bounds"] = tuple(d["height_scale_bounds"])
         return cls(**d)
 
 
@@ -159,21 +134,6 @@ def load_urdf_mesh(path: str | Path):
 # ------------------------------------------------------------------ ICP
 
 
-def _rz(yaw: float) -> np.ndarray:
-    c, s = np.cos(yaw), np.sin(yaw)
-    return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
-
-
-def _exp_so3(w: np.ndarray) -> np.ndarray:
-    """Rotation by the vector ``w`` (axis * angle, radians)."""
-    a = float(np.linalg.norm(w))
-    if a < 1e-12:
-        return np.eye(3)
-    k = w / a
-    K = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
-    return np.eye(3) + np.sin(a) * K + (1 - np.cos(a)) * K @ K
-
-
 @dataclass
 class Fit:
     yaw: float  # radians
@@ -188,16 +148,10 @@ class Fit:
     scores: list[float] = field(default_factory=list)  # every start's score
     ambiguous: bool = False  # another start scored almost as well
     scale_limit: str = ""  # uniform: what set the scale ("height" or "footprint")
-    rotation: np.ndarray | None = None  # (3, 3) free_pose: the full rotation (else R_z(yaw))
 
     @property
     def R(self) -> np.ndarray:
-        return _rz(self.yaw) if self.rotation is None else self.rotation
-
-    @property
-    def tilt_deg(self) -> float:
-        """Angle between the asset's up axis and the vertical."""
-        return float(np.degrees(np.arccos(np.clip(self.R[2, 2], -1.0, 1.0))))
+        return rot_z(self.yaw)
 
     @property
     def matrix(self) -> np.ndarray:
@@ -224,7 +178,6 @@ class Fit:
             "scores": r(self.scores),
             "ambiguous": bool(self.ambiguous),
             "scale_limit": self.scale_limit,
-            "tilt_deg": round(self.tilt_deg, 3),
         }
 
 
@@ -250,27 +203,13 @@ def _score(p, x, cfg: Config):
     return float(np.minimum(d, 5 * cfg.inlier_dist).mean()), float((d <= cfg.inlier_dist).mean())
 
 
-def _shape_distance(a: np.ndarray, b: np.ndarray) -> float:
-    """Symmetric mean nearest-neighbour distance between two point sets."""
+def _icp(p, q, nq, R, scale, t, cfg: Config):
+    """Damped Gauss-Newton over (yaw, tx, ty) on trimmed point-to-plane residuals, plus a
+    weak point-to-point term: point-to-plane alone lets the mesh slide along a face when
+    one face is all the points show."""
     from scipy.spatial import cKDTree
 
-    return float((cKDTree(b).query(a)[0].mean() + cKDTree(a).query(b)[0].mean()) / 2)
-
-
-def _icp(p, q, nq, R, scale, t, prior, cfg: Config):
-    """Damped Gauss-Newton over (yaw, tx, ty, [log sx, log sy, log sz]), or with
-    ``free_pose`` (rx, ry, rz, tx, ty, tz, [...]), on trimmed point-to-plane residuals,
-    plus a weak point-to-point term: point-to-plane alone lets the mesh slide freely
-    along a face when one face is all the points show. R (3, 3) is updated by small
-    rotations about the upright axes, applied on the left."""
-    from scipy.spatial import cKDTree
-
-    lo, hi = np.log(cfg.scale_bounds[0]), np.log(cfg.scale_bounds[1])
-    w_prior = (cfg.inlier_dist / cfg.scale_prior_std) ** 2  # prior in units of residual^2
     w_pt = np.sqrt(cfg.point_weight)
-    rot_axes = [0, 1, 2] if cfg.free_pose else [2]
-    free_t = [0, 1, 2] if cfg.free_pose else [0, 1]  # else the bottom stays (see fit_asset)
-    nr = len(rot_axes)
     rms = np.inf
     for _ in range(cfg.iterations):
         x, n = _place(q, nq, R, scale, t)
@@ -278,50 +217,34 @@ def _icp(p, q, nq, R, scale, t, prior, cfg: Config):
         xm, nm = x[idx], n[idx]
         r = np.einsum("ij,ij->i", nm, p - xm)  # point-to-plane residuals
         keep = np.abs(r) <= np.quantile(np.abs(r), 1.0 - cfg.trim)
-        pk, xm, nm, r, qm = p[keep], xm[keep], nm[keep], r[keep], q[idx[keep]]
+        pk, xm, nm, r = p[keep], xm[keep], nm[keep], r[keep]
         rms = float(np.sqrt(np.mean(r**2)))
 
-        # d x / d params for every kept match: [M, 3, P]
-        dx = [np.cross(np.eye(3)[a], xm - t) for a in rot_axes]  # rotations
-        dx += [np.broadcast_to(np.eye(3)[k], xm.shape) for k in free_t]  # translation
-        if cfg.fit_scale == "axes":
-            dx += [np.outer(scale[k] * qm[:, k], R[:, k]) for k in range(3)]  # log scales
+        # d x / d (yaw, tx, ty) for every kept match: [M, 3, 3]
+        dx = [np.cross(np.eye(3)[2], xm - t)]
+        dx += [np.broadcast_to(np.eye(3)[k], xm.shape) for k in (0, 1)]
         dx = np.stack(dx, axis=2)
-        J = np.concatenate([np.einsum("ij,ijk->ik", nm, dx), w_pt * dx.reshape(-1, dx.shape[2])])
+        J = np.concatenate([np.einsum("ij,ijk->ik", nm, dx), w_pt * dx.reshape(-1, 3)])
         res = np.concatenate([r, w_pt * (pk - xm).ravel()])
-        logs = np.log(scale)
         H = J.T @ J
-        g = J.T @ res
-        ns = 3 if cfg.fit_scale == "axes" else 0  # otherwise the size is held fixed
-        if ns:  # scale prior: (log s - prior) / std, in residual units
-            H[-ns:, -ns:] += w_prior * np.eye(ns)
-            g[-ns:] -= w_prior * (logs[:ns] - prior[:ns])
-        H += cfg.damping * np.diag(np.diag(H)) + 1e-9 * np.eye(len(H))
-        delta = np.linalg.solve(H, g)
+        H += cfg.damping * np.diag(np.diag(H)) + 1e-9 * np.eye(3)
+        delta = np.linalg.solve(H, J.T @ res)
 
-        w = np.zeros(3)
-        w[rot_axes] = np.clip(delta[:nr], -np.radians(10), np.radians(10))
-        nt = len(free_t)
-        step = np.linalg.norm(delta[nr : nr + nt])
+        step = np.linalg.norm(delta[1:])
         if step > cfg.max_step:
-            delta[nr : nr + nt] *= cfg.max_step / step
-        R = _exp_so3(w) @ R
+            delta[1:] *= cfg.max_step / step
+        R = rot_z(np.clip(delta[0], -np.radians(10), np.radians(10))) @ R
         t = t.copy()
-        t[free_t] += delta[nr : nr + nt]
-        if ns:
-            scale = np.exp(np.clip(logs + np.clip(delta[-ns:], -0.2, 0.2), lo, hi))
+        t[:2] += delta[1:]
         if np.abs(delta).max() < 1e-5:
             break
-    return R, scale, t, rms
+    return R, t, rms
 
 
-def _place_rigidly(p, q, nq, R, scale, t0, prior, bsize, msize, cfg: Config):
-    """Yaw and position at a fixed size, from the box centre and from positions shifted
-    back along each horizontal asset axis the box does not fill. Points of one seen
-    side put the box centre on that side, not inside the object; from there ICP
-    settles with the side through the asset's middle. -> (R, scale, t, rms) of the
-    best."""
-    rigid = replace(cfg, fit_scale="none")
+def _place_rigidly(p, q, nq, R, scale, t0, bsize, msize, cfg: Config):
+    """ICP from the box centre and from positions shifted back along each horizontal
+    asset axis the box does not fill: points of one seen side put the box centre on
+    that side, not inside the object. -> (R, t, rms) of the best."""
     shifts = []
     for a in (0, 1):
         gap = (scale[a] * msize[a] - bsize[a]) / 2
@@ -329,11 +252,10 @@ def _place_rigidly(p, q, nq, R, scale, t0, prior, bsize, msize, cfg: Config):
     best = None
     for da in shifts[0]:
         for db in shifts[1]:
-            t = t0 + R @ np.array([da, db, 0.0])
-            r, s, t, rms = _icp(p, q, nq, R, scale, t, prior, rigid)
-            score = _score(p, _place(q, nq, r, s, t)[0], cfg)[0]
+            r, t, rms = _icp(p, q, nq, R, scale, t0 + R @ np.array([da, db, 0.0]), cfg)
+            score = _score(p, _place(q, nq, r, scale, t)[0], cfg)[0]
             if best is None or score < best[0]:
-                best = (score, r, s, t, rms)
+                best = (score, r, t, rms)
     return best[1:]
 
 
@@ -352,11 +274,7 @@ def fit_asset(mesh, points: np.ndarray, box: Box, cfg: Config | None = None) -> 
     q = q - anchor
     msize = np.maximum(hi - lo, 1e-3)
 
-    # the asset's own proportions, at the box's overall size: the scale prior
-    starts = []
-    # uniform: the measured height over the asset's, the one size the points pin down (the
-    # floor is known and tops are seen); fitted freely, a scale only grows, since asset
-    # surface without points costs nothing
+    # the measured height is the one size the points pin down (floor known, top seen)
     height_scale = box.size[2] / msize[2]
     if cfg.height_scale_bounds is not None:
         height_scale = float(np.clip(height_scale, *cfg.height_scale_bounds))
@@ -364,42 +282,30 @@ def fit_asset(mesh, points: np.ndarray, box: Box, cfg: Config | None = None) -> 
     if cfg.footprint_slack is not None:
         cap = cfg.footprint_slack * box.size[:2].max() / msize[:2].max()
         if cap < height_scale:
-            height_scale, scale_limit = max(cap, cfg.scale_bounds[0]), "footprint"
-    for k in range(4):
-        yaw = box.yaw + k * np.pi / 2
-        bsize = box.size[[0, 1, 2]] if k % 2 == 0 else box.size[[1, 0, 2]]
-        ratios = bsize / msize
-        med = np.median(ratios)
-        s0 = np.clip(ratios, med / cfg.max_aspect_change, med * cfg.max_aspect_change)
-        med = np.clip(med, *cfg.scale_bounds)
-        s0 = {"axes": np.clip(s0, *cfg.scale_bounds),
-              "uniform": np.full(3, height_scale),
-              "none": np.ones(3)}[cfg.fit_scale]  # fmt: skip
-        t0 = np.array([box.center[0], box.center[1], box.bottom])
-        starts.append((_rz(yaw), s0, t0, np.full(3, np.log(med)), bsize))
+            height_scale, scale_limit = max(cap, cfg.min_scale), "footprint"
+    scale = np.full(3, height_scale) if cfg.fit_scale == "uniform" else np.ones(3)
 
+    t0 = np.array([box.center[0], box.center[1], box.bottom])
     results = []
-    for k, (R, s0, t0, prior, bsize) in enumerate(starts):
-        if cfg.fit_scale == "none" or cfg.fit_scale == "uniform":  # size fixed: pose only
-            R, scale, t, rms = _place_rigidly(p, q, nq, R, s0, t0, prior, bsize, msize, cfg)
-        else:
-            R, scale, t, rms = _icp(p, q, nq, R, s0, t0, prior, cfg)
+    for k in range(4):  # the box cannot tell the four quarter turns apart
+        bsize = box.size if k % 2 == 0 else box.size[[1, 0, 2]]
+        R0 = rot_z(box.yaw + k * np.pi / 2)
+        R, t, rms = _place_rigidly(p, q, nq, R0, scale, t0, bsize, msize, cfg)
         x, _ = _place(q, nq, R, scale, t)
         score, inliers = _score(p, x, cfg)
-        results.append((score, k, R, scale, t, inliers, rms, x))
+        results.append((score, k, R, t, inliers, rms, x))
 
     scores = [r[0] for r in results]
     results.sort(key=lambda r: r[0])
-    score, k, R, scale, t, inliers, rms, x = results[0]
+    score, k, R, t, inliers, rms, x = results[0]
     # ambiguous: another start fits almost as well but puts the asset somewhere else
     # (a symmetric asset turned by 180 degrees is the same shape: not ambiguous)
     ambiguous = any(
-        r[0] <= cfg.ambiguous_ratio * max(score, 1e-9)
-        and _shape_distance(x, r[7]) > 2 * cfg.inlier_dist
+        r[0] <= cfg.ambiguous_ratio * max(score, 1e-9) and chamfer(x, r[6]) > 2 * cfg.inlier_dist
         for r in results[1:]
     )
     return Fit(
-        yaw=float(np.arctan2(R[1, 0], R[0, 0])),
+        yaw=yaw_of(R),
         scale=scale,
         translation=t,
         anchor=anchor,
@@ -411,5 +317,4 @@ def fit_asset(mesh, points: np.ndarray, box: Box, cfg: Config | None = None) -> 
         scores=scores,
         ambiguous=bool(ambiguous),
         scale_limit=scale_limit if cfg.fit_scale == "uniform" else "",
-        rotation=R if cfg.free_pose else None,
     )

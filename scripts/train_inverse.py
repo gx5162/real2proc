@@ -4,12 +4,9 @@ DI-PCG-layout data from scripts/gen_data.py.
     python scripts/train_inverse.py data/synth/objects --generators box cabinet door \
         --steps 3000 --out logs/c1_small
 
-Frozen DINOv2 ViT-B/14 patch tokens condition the DiT (computed on the fly, not
-cached). Batches hold one generator each. Every --eval-every steps (and at the end) the
-EMA model samples params for a few views per generator and reports the masked mean
-absolute error to the ground-truth encoding, next to a baseline (another object's
-encoding of the same generator); with held-out data, on the val split (half of the
-rendered test split; the other half stays for scripts/eval_inverse.py).
+Frozen DINOv2 ViT-B/14 patch tokens condition the DiT; each batch holds one generator.
+Every --eval-every steps the EMA model reports masked param MAE against a baseline (another
+object of the same generator), on the val split (half of the rendered test split) if any.
 """
 
 import argparse
@@ -22,6 +19,7 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
+from real2proc.eval.shape import param_mae
 from real2proc.inverse.data.objects import (
     GeneratorBatchSampler,
     ObjectViewsDataset,
@@ -33,10 +31,6 @@ from real2proc.inverse.dipcg.diffusion import create_diffusion
 from real2proc.inverse.dipcg.models import DiT_models
 from real2proc.inverse.dipcg.utils.train_utils import requires_grad, update_ema
 from real2proc.inverse.predict import sample
-
-
-def _mae(a, b, mask):
-    return float((np.abs(a - b) * mask).sum() / mask.sum())
 
 
 @torch.no_grad()
@@ -61,7 +55,7 @@ def evaluate(model, diffusion, dino, ds, device, per_generator=8, seed=0):
         enc = ParamEncoding(SCHEMAS[name])
         for p in pred:  # every sampled vector decodes to valid params
             SCHEMAS[name].validate(enc.decode(p))
-        out[name] = {"mae": _mae(pred, x, m), "baseline_mae": _mae(others, x, m)}
+        out[name] = {"mae": param_mae(pred, x, m), "baseline_mae": param_mae(others, x, m)}
     return out
 
 

@@ -10,11 +10,9 @@
       "skipped": {"3": "model was not trained on 'trash'"}
     }
 
-Object ids are stage B's (instances.json). ``generator`` / ``seed`` / ``params`` are what
-``procgen.export.export_asset`` takes, so one object can be rebuilt with
-``scripts/export_asset.py -n <generator> --params <file with that record>``. ``view`` is
-the crop the chosen sample came from; ``spread`` is the samples' mean distance to it in
-encoded space (higher = the model is less sure); ``x`` is the chosen encoded vector.
+Object ids are stage B's. ``generator`` / ``seed`` / ``params`` are what
+``procgen.export.export_asset`` takes. ``spread`` is the samples' mean distance to the
+chosen one in encoded space (higher = the model is less sure).
 """
 
 from __future__ import annotations

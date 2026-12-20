@@ -14,6 +14,7 @@ import trimesh
 from real2proc.io.placements import Placement, Placements
 from real2proc.placement import icp
 from real2proc.placement.obb import fit_box, remove_outliers
+from real2proc.utils import rot_z
 
 
 def _yaw_diff(a, b, period=np.pi / 2):
@@ -174,19 +175,6 @@ def test_fit_asset_recovers_pose():
         icp.Config(fit_scale="stretch")
 
 
-def test_fit_asset_recovers_stretch_when_asked():
-    mesh = _cabinet()
-    A = _true_matrix(mesh, np.radians(30), [1.2, 0.8, 1.1], [1.0, -0.5, 0.0])
-    pts = _seen(mesh, A, np.array([1.0, 0.6, 0.5]))  # front-left, from above
-    box = fit_box(pts)
-    fit = icp.fit_asset(mesh, pts, box, icp.Config(fit_scale="axes"))
-    assert _vertex_error(mesh, fit.matrix, A) < 0.03
-    assert fit.inliers > 0.7 and not fit.ambiguous
-    assert np.degrees(fit.yaw) % 360 == pytest.approx(30, abs=1.5)
-    d = fit.to_dict()
-    assert json.loads(json.dumps(d)) == d
-
-
 @pytest.mark.parametrize("yaw_deg", [0, 120, 250])
 def test_fit_asset_any_turn(yaw_deg):
     """The box only knows the yaw up to a quarter turn; the four starts find the rest."""
@@ -321,7 +309,7 @@ def _item(
     box.apply_translation([0, 0, size[2] / 2])
     c = room.pose()[:2, :2] @ np.asarray(center_room, dtype=float)
     M = np.eye(4)
-    M[:3, :3] = icp._rz(room.yaw + np.radians(yaw_rel_deg))
+    M[:3, :3] = rot_z(room.yaw + np.radians(yaw_rel_deg))
     M[:2, 3] = c
     pts = np.zeros((0, 3)) if points is None else points
     return walls.Item(oid, M, np.asarray(box.vertices), pts, generator)
@@ -399,7 +387,7 @@ def test_walls_square_and_back_against_the_wall():
     it = _item(room, 0, [0.0, 1.5 - 0.2 - 0.2], yaw_rel_deg=6.0, size=(1.2, 0.4, 0.8))
     r = walls.fit_inside(room, [it], set(), cfg)[0]
     assert r["info"]["snapped_deg"] == pytest.approx(-6.0, abs=1e-3)
-    assert icp._rz(room.yaw)[:2, :2] == pytest.approx(r["matrix"][:2, :2])
+    assert rot_z(room.yaw)[:2, :2] == pytest.approx(r["matrix"][:2, :2])
     _, hi = _room_xy(room, it, r["matrix"])
     assert hi[1] == pytest.approx(1.5 - cfg.clearance, abs=1e-6)
     assert r["info"]["against_wall"]["side"] == "+y"
@@ -469,7 +457,7 @@ def test_surface_choose_and_slide():
 
     cfg = Config()
     yaw = np.radians(30)
-    R = icp._rz(yaw)
+    R = rot_z(yaw)
     desk = _desk().vertices @ R.T + [1.0, 0.5, 0.0]
     s = surface(3, desk, cfg)
     assert s.height == pytest.approx(0.75) and sorted(s.half * 2) == pytest.approx([0.6, 1.2])
@@ -521,7 +509,7 @@ def test_run_placement_furniture_on_floor_items_on_top(tmp_path):
 
     cab = _cabinet()  # 1.24 tall; its top spans x -0.25..0.35, y -0.5..0.5
     yaw = np.radians(30)
-    R = icp._rz(yaw)
+    R = rot_z(yaw)
     A_cab = _true_matrix(cab, yaw, [1.0, 1.0, 1.0], [1.0, 0.5, 0.0])
     box = trimesh.creation.box([0.3, 0.3, 0.3])
     box.apply_translation([0, 0, 0.15])

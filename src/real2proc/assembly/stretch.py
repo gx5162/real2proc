@@ -2,22 +2,11 @@
 
     stretch_urdf("scene/assets/3/cabinet.urdf", "scene/sim/3", [1.2, 0.9, 1.0])
 
-Stage D fits each asset to its object with a per-axis stretch. A stretched articulated
-asset cannot be made by scaling the Blender object before export: Infinigen stores
-joint positions, axes and limits as separate attributes that do not follow the mesh.
-So the exported URDF is stretched instead. Infinigen's URDF exporter never rotates
-link, joint or mesh frames (every ``rpy`` is 0), so a diagonal stretch S commutes with
-every frame and is exact:
-
-- mesh vertices x S (OBJ text rewritten, so materials, UVs and textures are kept;
-  normals x S^-1, renormalised);
-- every origin ``xyz`` x S (joints, visuals, collisions, inertials);
-- joint axes -> S a / |S a|; prismatic limits x |S a| (a drawer slides further in a
-  deeper cabinet);
-- inertials, exactly for a body of the same density: mass x det S, centre of mass
-  x S, second moments Sigma = tr(I)/2 - I -> det S * S Sigma S.
-
-A URDF with a rotated frame is refused (ValueError).
+Scaling the Blender object before export does not work: Infinigen's joint positions,
+axes and limits do not follow the mesh. Infinigen's URDF exporter never rotates frames
+(every ``rpy`` is 0), so a diagonal stretch S is exact: vertices and origins x S,
+normals x S^-1; joint axes -> S a / |S a|, prismatic limits x |S a|; mass x det S,
+second moments -> det S * S Sigma S. A URDF with a rotated frame is refused.
 """
 
 from __future__ import annotations

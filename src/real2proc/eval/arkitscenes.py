@@ -3,20 +3,11 @@
     gt = load_ground_truth("data/arkitscenes/scenes/42898849")   # prepare_arkitscenes.py
     res = evaluate_scene("outputs/scenes/arkit_42898849", gt, cfg)
 
-ARKitScenes (Apple, github.com/apple/ARKitScenes, non-commercial license) gives per video
-the camera path (``lowres_wide.traj``) and oriented 3D boxes (``obbAligned``) in one
-metric, z-up world frame. Our scene has its own frame, so the first step aligns them:
-our keyframe camera centres (upright frame of placements.json, metres) against the
-ARKit camera centres at the same times, with a similarity transform (Umeyama). The
-video's start time on the ARKit clock is not stored; it is searched (``time_offsets``).
-The fitted scale is our scale error (ARKit's tracking is metric).
-
-Boxes are compared in ARKit's frame: overlap = 3D IoU of the footprint polygons times
-the vertical overlap (every ARKitScenes box is upright: max tilt 0.1 degrees in the
-scenes we checked). Predictions and ground truth are matched one to one (Hungarian on
-IoU), only within compatible classes (``classes`` in configs/eval_arkitscenes.yaml), at
-each IoU threshold. Two predicted boxes per object: "asset" (the placed asset's box,
-stage D) and "points" (the box of the object's points, before fitting an asset).
+ARKitScenes (Apple, github.com/apple/ARKitScenes, non-commercial license) gives a metric,
+z-up camera path and oriented boxes per video. Our keyframe camera centres are aligned
+to ARKit's with a similarity transform (Umeyama), searching the unknown start time; the
+fitted scale is our scale error. Boxes are matched one to one (Hungarian on upright 3D
+IoU) within compatible classes, for "asset" (placed asset) and "points" boxes.
 """
 
 from __future__ import annotations
@@ -26,6 +17,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
+
+from real2proc.utils import rot_z
 
 # ---------------------------------------------------------------- ARKitScenes input
 
@@ -292,10 +285,7 @@ def predicted_boxes(scene_dir) -> dict[str, list[Box]]:
             )
         b = o.get("box")
         if b:
-            yaw = np.radians(b["yaw_deg"])
-            axes = np.array(
-                [[np.cos(yaw), np.sin(yaw), 0], [-np.sin(yaw), np.cos(yaw), 0], [0, 0, 1.0]]
-            )
+            axes = rot_z(np.radians(b["yaw_deg"])).T
             out["points"].append(
                 Box(
                     o["generator"],

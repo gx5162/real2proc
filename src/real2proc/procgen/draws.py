@@ -1,25 +1,13 @@
 """Record / replay the random draws a generator module makes.
 
-Infinigen's transpiled sim generators sample their parameters with numpy.random
-functions imported into the generator module (``uniform``, ``randint``, ``U``, ``RI``,
-``choice``, ``np.random.*``) and ``weighted_sample`` for material classes. Inside
-``intercept(module, ...)`` those module globals are replaced by wrappers, so every draw
-made *by code in that file* (``sample_parameters``, its helpers, ``__init__``,
-``create_asset``, ``sample_joint_parameters``) goes through a ``DrawLog``:
+Inside ``intercept(module, ...)`` the numpy / Infinigen random functions are wrapped,
+so every draw made *by code in that module's file* goes through a ``DrawLog``:
+``record`` logs the real value; ``replay`` returns a given value instead (still calling
+the real function so the RNG stream stays in step and appearance is reproduced).
+Draws from other files (material shaders) are untouched and follow the seed.
 
-- ``record``: call the real function (Infinigen's own RNG / seed) and log the value;
-- ``replay``: return a given value instead, so the build is a pure function of them.
-  The real function is still called (result discarded) so the RNG advances exactly as
-  when recording.
-
-Draws made by other files (material shaders, node-graph helpers) are untouched; that is
-appearance randomness controlled by the seed. Because replay keeps the RNG stream in
-step, replaying a recording under its seed reproduces the appearance as well (params
-from a model may take other branches, after which the stream differs).
-
-Each draw is identified by its *site*: the chain of (function, line, column) frames in
-the generator file from the outermost to the call itself, plus ``#k`` when the same
-site fires more than once in one build (loops). Sites are stable for a pinned Infinigen.
+A draw's *site* is its chain of (function, line, column) frames in the generator file,
+plus ``#k`` for repeats in loops. Sites are stable for a pinned Infinigen.
 """
 
 from __future__ import annotations
@@ -274,13 +262,10 @@ def _finish(log: DrawLog, site, kind, name, fn, args, kwargs, low, high):
     else:
         if site not in log.values:
             raise KeyError(f"no value for draw {site!r} ({name})")
-        # Replayed values may come from a model rather than a recording, so they are fit
-        # to what this call can take (options and sizes can depend on earlier draws);
-        # the log records the value actually used.
+        # values may come from a model: fit them to what this call can take (options and
+        # sizes depend on earlier draws); the log records the value actually used
         value = log.values[site]
-        # Still make the real draw (result discarded) so the global RNG advances as in
-        # the recorded build: draws by other files after this one (material shaders)
-        # then see the same stream, so params + seed reproduce the appearance too.
+        # real draw, result discarded: keeps the global RNG in step with the recording
         fn(*args, **kwargs)
         if kind == CHOICE:
             value = min(max(int(value), 0), len(opts) - 1)
@@ -347,13 +332,8 @@ def intercept(
     module: ModuleType | list[ModuleType], mode: str = "record", values: dict | None = None
 ):
     """Route the random draws made by ``module``'s code (or several modules') through a
-    DrawLog.
-
-    Patches the functions on ``numpy.random`` and ``infinigen.core.util.random`` (so
-    local imports and ``np.random.x`` are covered) and the module's own globals bound to
-    them (``from numpy.random import uniform as U``). Wrappers only log calls whose
-    caller is in ``module``'s file.
-    """
+    DrawLog. Patches ``numpy.random``, ``infinigen.core.util.random`` and the module's
+    own globals bound to them (``from numpy.random import uniform as U``)."""
     from infinigen.core.util import random as irandom
 
     if mode not in ("record", "replay"):

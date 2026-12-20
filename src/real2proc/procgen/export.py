@@ -4,23 +4,12 @@
 
     path = export_asset("cabinet", params, out_dir="outputs/sim/cab0", fmt="urdf")
 
-Runs the same steps as Infinigen's ``sim_factory.spawn_simready`` (kinematic compile,
-apply modifiers, format exporter) on the object from ``build_asset``, with two changes:
-
-- joint dynamics come from the params (Generator.joint_params), not a random draw;
-- URDF inertials are recomputed (``real2proc.io.urdf_inertia``), working around the
-  exporter's inertia bug.
-
-Static generators (no joints: beds, tables, shelves...) bypass the kinematic compiler:
-``export_static`` writes one link fixed to the world, with the same baked visual mesh
-and convex collision pieces (URDF / MJCF; no USD).
-
-Collision meshes are exported by default (``visual_only=False``); Infinigen's exporters
-default to visual-only, which gives a model nothing to collide with.
-
-Randomness left to ``seed``: material shaders, and per-mesh material physics (density,
-friction), which Infinigen samples from the global numpy RNG at export time. Both are
-fixed by running the whole build + export under ``FixedSeed(seed)``.
+Same steps as Infinigen's ``spawn_simready``, but joint dynamics come from the params
+and URDF inertials are recomputed (``io.urdf_inertia``, works around an exporter bug).
+Static generators bypass the kinematic compiler (one link fixed to the world; URDF /
+MJCF only). Collision meshes are exported by default (Infinigen defaults to visual-only).
+Build + export run under ``FixedSeed(seed)``: material physics is sampled from the
+global RNG at export time.
 """
 
 from __future__ import annotations

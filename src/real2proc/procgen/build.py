@@ -6,10 +6,8 @@
     params["size[1]"] = 1.2
     obj = build_asset("drawer", params, seed=0)    # bpy object
 
-Same as ``get_generator(name).sample(...)`` / ``.build(...)``; see ``procgen.generator``.
-Geometry is a pure function of ``params``. ``seed`` only affects appearance randomness
-inside material shaders. Joint dynamics (damping etc.) are export-time settings and are
-not applied by ``build_asset``.
+Geometry is a pure function of ``params``; ``seed`` only affects material shader
+randomness. Joint dynamics are export-time settings, not applied here.
 """
 
 from __future__ import annotations
@@ -30,11 +28,9 @@ def build_asset(name: str, params: dict, seed: int = 0):
 
 
 def face_vertices(obj) -> tuple[np.ndarray, int]:
-    """(object-space coords [n, 3] of the evaluated mesh's vertices used by a face,
-    number of faces).
+    """(object-space coords [n, 3] of evaluated vertices used by a face, number of faces).
 
-    Skips vertices not used by any face (Infinigen sim assets carry isolated joint
-    marker vertices, which would inflate a bounding box).
+    Skips loose vertices: Infinigen sim assets carry joint markers that inflate a bbox.
     """
     import bpy
 
